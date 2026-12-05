@@ -157,26 +157,20 @@ See the [language review and context tests](STUDY.md#13-language-review-and-auto
 
 ## CI and releases
 
-Pushes to `main` and pull requests run read-only checks. Linux runs the security
-script with a pinned nightly for fuzzing and checks for unused dependencies.
-The matrix also tests Rust 1.85 on Linux and Rust 1.100 on Windows and macOS.
-Android, iOS and WebAssembly get library compile checks.
+Pull requests and pushes to `main` run one read-only job on Ubuntu with Rust
+1.100. It runs the security script, uses pinned nightly Rust for fuzzing,
+checks release restrictions and detects unused dependencies. Version tags
+reuse the same Linux job before publication. Checks for other platforms
+and the minimum Rust version are run separately when needed.
 
-Before granting write access, require a pull request and all five Checks jobs
-on `main`, block force pushes and deletion, and restrict creation, movement
-and deletion of `v*` tags to release administrators. Keep the `cratesio`
-environment limited to version tags. Review changes to workflows and release
-scripts as carefully as changes to publishing credentials. Repository rules
-and environment permissions are configured separately in GitHub.
+The active main ruleset requires a PR and the GitHub Actions job
+`Rust 1.100 quality, security and fuzz`. A sole maintainer can merge once
+it passes. Force pushes and deletion are blocked. Only administrators
+can create, move or delete `v*` tags.
 
-The repository includes importable GitHub rulesets in `.github/rulesets/`.
-An administrator can import `main.json` and `tags.json` under Settings → Rules
-→ Rulesets when the corresponding policy is absent. Committing these files
-alone does not enable enforcement. The main policy requires a PR with the
-five GitHub Actions checks and allows a sole maintainer to merge without a
-second reviewer. Update the live required check names when renaming CI jobs.
-The tag policy reserves the bypass for repository administrators. Verify
-both policies in GitHub and check the environment separately.
+The matching ruleset definitions live in `.github/rulesets/`. Keep the live
+GitHub rules in sync when renaming required jobs. Review workflow changes
+and keep the `cratesio` environment limited to version tags.
 
 To release, merge the Cargo version change into `main`, then push the matching
 tag, for example `v0.3.0` for version `0.3.0`. The release workflow requires
