@@ -2,7 +2,7 @@
 //! inflate the Linux process high-water mark. The input is resident first.
 #![cfg(target_os = "linux")]
 
-use rs_ar_sum::{Summarizer, sentences};
+use rs_ar_sum::{RankError, Summarizer, sentences};
 
 fn kib(field: &str) -> usize {
     std::fs::read_to_string("/proc/self/status")
@@ -32,7 +32,10 @@ fn splitting_and_limit_rejection_have_bounded_peak_memory() {
     for _ in 0..2 * 1024 * 1024 {
         text.push_str("a!");
     }
-    assert!(Summarizer::default().try_score(&text, None).is_err());
+    assert_eq!(
+        Summarizer::default().try_score(&text, None),
+        Err(RankError::LimitExceeded("sentences"))
+    );
     let peak = kib("VmHWM:");
     println!(
         "split RSS KiB, resident={resident}, single_peak={single}, combined_peak={peak}, growth={}",

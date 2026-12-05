@@ -19,9 +19,8 @@ cargo test --manifest-path "$builder" --locked
 cargo run --manifest-path "$builder" --locked -- check
 cargo check --locked --all-targets --all-features
 cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked --all-features
-# Print the Linux memory measurement even on success.
-cargo test --locked --all-features --test split_memory -- --nocapture
+# Include the Linux peak memory measurement in the successful test log.
+cargo test --locked --all-features -- --show-output
 cargo test --locked --examples
 cargo doc --locked --no-deps --all-features
 cargo run --locked --example evaluate -- tests/coverage.tsv

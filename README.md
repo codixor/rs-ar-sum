@@ -169,6 +169,15 @@ environment limited to version tags. Review changes to workflows and release
 scripts as carefully as changes to publishing credentials. Repository rules
 and environment permissions are configured separately in GitHub.
 
+The repository includes importable GitHub rulesets in `.github/rulesets/`.
+An administrator can import `main.json` and `tags.json` under Settings → Rules
+→ Rulesets when the corresponding policy is absent. Committing these files
+alone does not enable enforcement. The main policy requires a PR with the
+five GitHub Actions checks and allows a sole maintainer to merge without a
+second reviewer. Update the live required check names when renaming CI jobs.
+The tag policy reserves the bypass for repository administrators. Verify
+both policies in GitHub and check the environment separately.
+
 To release, merge the Cargo version change into `main`, then push the matching
 tag, for example `v0.3.0` for version `0.3.0`. The release workflow requires
 the tagged commit to be on `main` and repeats the full checks before using
