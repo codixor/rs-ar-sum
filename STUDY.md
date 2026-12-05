@@ -31,7 +31,7 @@ It has 18 algorithms, including Arabic, English, French, German, Spanish, Russia
 
 We strip one article combination before stemming so «والصيام» and «الصيام» match. An earlier bare و heuristic damaged lexical words such as وزارة. The current implementation leaves bare و in place and retains surface forms alongside stems.
 
-This crate is also how more languages get added: each new language needs a `Lang` variant, a stopword file and a Snowball algorithm.
+Each language needs a `Lang` variant, entries in the unified stopword TSV and a suitable stemmer. The offline builder normalizes those rows into one embedded LZ4 pack.
 
 ## 3. tfidf-summarizer.rs (Shubham Panchal, Apache-2.0)
 
@@ -299,3 +299,38 @@ export RS_AR_SUM_PER_DOC=1
 cargo run --locked --example evaluate -- --corpus target/easc
 cargo run --locked --example evaluate -- --corpus target/easc --chars 600
 ```
+
+## 15. Embedded stopword dictionary
+
+The 3,785 rows in the 40,441-byte TSV reproduce all five original UTF-8 lists
+from [0080a66](https://github.com/codixor/rs-ar-sum/tree/0080a6618f643d2e448d6720f9ee4883e705655a/data/stopwords)
+byte for byte when grouped by language and joined with LF. Those lists occupied
+29,067 bytes. Normalization, word splitting, folding where appropriate and
+deduplication yield 3,745 language-specific keys. The builder checks every
+reference key and the exact count for each language. The CI check also rebuilds
+the pack and compares bytes. See [NOTICE](NOTICE) for the upstream revisions.
+
+The SW01 pack occupies 20,525 bytes, including 44 bytes of headers. It is 29.4%
+smaller than the old embedded text and 49.2% smaller than the editable TSV.
+All five decoded buffers and offset tables together occupy 49,737 bytes of heap
+payload, excluding allocator overhead, static storage and initialization
+temporaries. Only requested languages are decoded. The encoded pack stays
+embedded. The stripped Linux `evaluate` example shrank from 701,632 to 690,864
+bytes using identical release commands. Other applications may link different code.
+
+| Language | Keys | LZ4 bytes | Create and drop, µs, old → new | Warm lookup, ns, old → new |
+|---|---:|---:|---:|---:|
+| Arabic | 436 | 2,563 | 66.80 → 2.69 | 11.40 → 5.10 |
+| English | 1,298 | 6,611 | 194.20 → 5.23 | 12.27 → 4.14 |
+| Persian | 687 | 4,297 | 157.78 → 4.74 | 13.17 → 5.44 |
+| French | 691 | 3,795 | 111.74 → 3.12 | 11.22 → 4.52 |
+| Urdu | 533 | 3,215 | 103.89 → 3.52 | 12.81 → 5.14 |
+
+Measured on a GitHub Ubuntu 24.04 x86-64 runner with Rust 1.100.0 in release
+mode. Run the [builder benchmark](README.md#embedded-stopwords) to repeat.
+Each value is the median wall time per operation over seven batches of at least
+50 ms after warmup. Creation compares the old normalization and owned hash set
+against LZ4 decoding and offset indexing. Both include destruction and exclude
+file I/O. Lookup alternates each sorted key with a synthetic miss prefixed by
+`~`. The observed 2.2–3.0× lookup speedup applies to this mix. It excludes
+tokenization, stemming, ranking and other work in an end-to-end summary.

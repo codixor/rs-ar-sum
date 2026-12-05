@@ -1,4 +1,5 @@
 /target
+/tools/stopwords/target
 /fuzz/target
 /fuzz/artifacts
 /fuzz/corpus

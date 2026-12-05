@@ -2,6 +2,35 @@ use rs_ar_sum::{Budget, ContextError, Method, RankError, Span, Summarizer, sente
 const ONE: Budget = Budget::Sentences(1);
 
 #[test]
+fn adjacent_quoted_endings_keep_exact_offsets_and_hit_the_sentence_limit() {
+    let unit = "ن.”";
+    let text = unit.repeat(4096);
+    let spans = sentences(&text);
+    assert_eq!(spans.len(), 4096);
+    for (i, span) in spans.iter().enumerate() {
+        assert_eq!(span.start, i * unit.len());
+        assert_eq!(span.text(&text), unit);
+    }
+    let over_limit = unit.repeat(50_001);
+    assert_eq!(
+        Summarizer::default().try_summarize(&over_limit, None, ONE),
+        Err(RankError::LimitExceeded("sentences"))
+    );
+}
+
+#[test]
+fn bounded_abbreviation_scan_preserves_initials_and_rejects_suffix_matches() {
+    for text in [
+        "(Prof. Martin)",
+        "É. Martin arrived.",
+        "رقم\u{2003}Mme. Dupont",
+    ] {
+        assert_eq!(sentences(text).len(), 1, "{text}");
+    }
+    assert_eq!(sentences("UnrelatedProf. Next.").len(), 2);
+}
+
+#[test]
 fn original_and_reviewed_context_are_lossless_or_refused() {
     for text in [
         "  بيان أول.\r\nيدخل الزوار صباحا.\nباستثناء يوم الجمعة.  ",

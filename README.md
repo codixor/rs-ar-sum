@@ -14,7 +14,7 @@ correction or attribution when surrounding text is removed. Keep the source avai
   - Arabic-Indic and Persian digits mapped to 0-9
 - Language detected per document, one per script, so Arabic-script and Latin-script text can be mixed
 - Arabic article handling, protected cues and Snowball. English and French use Snowball. Persian and Urdu use light suffix stemmers
-- Bundled stopword lists for all five languages (stopwords-iso, MIT)
+- One embedded LZ4 stopword pack for all five languages (stopwords-iso, MIT)
 - Summary length as a number of sentences, a ratio or a character limit
 - No inference service or runtime network access. The library forbids first-party unsafe Rust. Development uses Rust 1.100 with declared MSRV 1.85. Verify your target before deployment.
 
@@ -102,6 +102,37 @@ assert_eq!(evidence.context(&required, 100).unwrap(), text);
 - Zero budgets return nothing. Ratios must be in 0..=1. Character budgets count Unicode scalar values in the selected spans, excluding separators. Oversize candidates are skipped even for the first choice.
 - Use checked methods for untrusted text. The original convenience methods return empty results on errors. Query weight, MMR lambda and damping must be in 0..=1. Lead bonus must be finite and nonnegative. TextRank accepts 1–100 iterations.
 - Ranking limits are 4 MiB of document text, 8 KiB of active query, 4,096 bytes per normalized document word, 300,000 input words, 50,000 sentences, 200,000 primary terms and 10 million candidate visits during selection. Set tighter application limits on constrained devices. Standalone tokenization helpers do not enforce ranking limits.
+
+## Embedded stopwords
+
+Applications need no data directory, download or worker pool. The library embeds
+`stopwords.bin` with `include_bytes!`. The first request for a language decodes
+its LZ4 block once and builds a shared table of 16-bit offsets. Subsequent lookups
+compare the complete word bytes, including on hash collisions, without allocating
+inside the lookup. Language detection can request more than one block.
+
+To edit the dictionary in a source checkout, change **data/stopwords/stopwords.tsv**.
+Each UTF-8 row has a language code, one tab and the original entry. Keep the
+source spelling, including Persian joiners. Update [NOTICE](NOTICE) when changing
+sources. Rebuild and commit the binary alongside the TSV.
+
+```sh
+cargo run --locked --release --manifest-path tools/stopwords/Cargo.toml -- build
+cargo run --locked --release --manifest-path tools/stopwords/Cargo.toml -- check
+cargo run --locked --release --manifest-path tools/stopwords/Cargo.toml -- bench
+```
+
+The Rust 1.100 builder reads the TSV through an immutable `rs-mmap` file snapshot,
+processes language blocks with Rayon in a fixed output order and compresses them
+with `lz4_flex`. It shares the library's normalization rules. Arabic skips lossy
+folding so the name علي stays distinct from على. CI compares membership against
+the original set algorithm and rejects stale binary data. The published crate
+ships the pack and license. The builder, TSV, Rayon and rs-mmap remain in the
+source repository, keeping the library compatible with Rust 1.85.
+
+The pack is **20,525 bytes**, 29.4% smaller than the five original text files.
+See the [measurements](STUDY.md#15-embedded-stopword-dictionary) for lookup
+timings, decoded memory and the effect on a linked executable.
 
 ## Verify locally
 

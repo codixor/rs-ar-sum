@@ -1,36 +1,40 @@
-//! Match normalized stopwords before lossy folding. In Arabic, على must not remove the name علي.
-
-use crate::lang::Lang;
-use crate::normalize::normalize;
-use std::collections::HashSet;
+//! The source TSV and pack builder stay outside the runtime dependency graph.
+use crate::{lang::Lang, stop_pack::Words};
 use std::sync::OnceLock;
 
-const AR: &str = include_str!("../data/stopwords/ar.txt");
-const EN: &str = include_str!("../data/stopwords/en.txt");
-const FR: &str = include_str!("../data/stopwords/fr.txt");
-const FA: &str = include_str!("../data/stopwords/fa.txt");
-const UR: &str = include_str!("../data/stopwords/ur.txt");
+const PACK: &[u8] = include_bytes!("../data/stopwords/stopwords.bin");
 
-pub(crate) fn stopwords(lang: Lang) -> &'static HashSet<String> {
-    static SETS: [OnceLock<HashSet<String>>; 5] = [const { OnceLock::new() }; 5];
-    let (i, raw) = match lang {
-        Lang::Arabic => (0, AR),
-        Lang::English => (1, EN),
-        Lang::French => (2, FR),
-        Lang::Persian => (3, FA),
-        Lang::Urdu => (4, UR),
+pub(crate) fn stopwords(lang: Lang) -> &'static Words {
+    static SETS: [OnceLock<Words>; 5] = [const { OnceLock::new() }; 5];
+    let index = match lang {
+        Lang::Arabic => 0,
+        Lang::English => 1,
+        Lang::French => 2,
+        Lang::Persian => 3,
+        Lang::Urdu => 4,
     };
-    SETS[i].get_or_init(|| {
-        let mut set = HashSet::new();
-        for line in raw.lines() {
-            // a zero-width non-joiner becomes a space in normalize(), so «می‌شود» gives two entries
-            for w in normalize(line).split_whitespace() {
-                if lang != Lang::Arabic {
-                    set.insert(crate::fold(w));
-                }
-                set.insert(w.to_string());
-            }
+    SETS[index]
+        .get_or_init(|| Words::open(PACK, lang.code()).expect("invalid embedded stopword pack"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn language_blocks_are_distinct_and_reused() {
+        for (lang, word) in [
+            (Lang::Arabic, "على"),
+            (Lang::English, "the"),
+            (Lang::French, "les"),
+            (Lang::Persian, "از"),
+            (Lang::Urdu, "ہے"),
+        ] {
+            let words = stopwords(lang);
+            assert!(words.contains(word), "{lang:?}: {word}");
+            assert!(std::ptr::eq(words, stopwords(lang)));
+            assert!(!words.contains("") && !words.contains(&"a".repeat(256)));
         }
-        set
-    })
+        assert!(!stopwords(Lang::Arabic).contains("علي"));
+    }
 }
