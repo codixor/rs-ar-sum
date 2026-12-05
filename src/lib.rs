@@ -31,6 +31,7 @@ mod normalize;
 mod rank;
 mod split;
 mod stop;
+mod stop_pack;
 
 pub use analyze::terms;
 pub use context::{ContextLink, ContextReason, ContextWindow};

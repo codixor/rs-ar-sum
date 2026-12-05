@@ -12,6 +12,11 @@ cargo audit --version
 cargo "+${NIGHTLY:-nightly}" fuzz --version
 cargo fmt --all -- --check
 cargo fmt --manifest-path fuzz/Cargo.toml --all -- --check
+builder=tools/stopwords/Cargo.toml
+cargo fmt --manifest-path "$builder" --all -- --check
+cargo clippy --manifest-path "$builder" --locked --all-targets -- -D warnings
+cargo test --manifest-path "$builder" --locked
+cargo run --manifest-path "$builder" --locked -- check
 cargo check --locked --all-targets --all-features
 cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo test --locked --all-features
@@ -19,7 +24,7 @@ cargo test --locked --examples
 cargo doc --locked --no-deps --all-features
 cargo run --locked --example evaluate -- tests/coverage.tsv
 cargo package --locked --allow-dirty
-for dir in . fuzz; do
+for dir in . fuzz tools/stopwords; do
   (
     cd "$dir"
     cargo deny --config "$OLDPWD/deny.toml" --locked --all-features check

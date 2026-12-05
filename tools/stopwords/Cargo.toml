@@ -1,0 +1,15 @@
+[package]
+name = "rs-ar-sum-stopwords"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+lz4_flex = { version = "=0.14.2", default-features = false, features = ["std", "safe-encode", "safe-decode", "checked-decode"] }
+rayon = "1.12.0"
+rs-mmap = { version = "0.4.2", default-features = false }
+
+[lints.rust]
+unsafe_code = "forbid"

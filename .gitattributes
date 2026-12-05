@@ -1,6 +1,7 @@
 *.sh text eol=lf
 *.yml text eol=lf
 *.tsv text eol=lf
+*.bin binary
 *.rs text eol=lf
 *.lock text eol=lf
 *.md text eol=lf
