@@ -1,0 +1,16 @@
+[package]
+name = "rs-ar-sum"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+description = "Extractive summarisation by sentence ranking (TF-IDF centroid, TextRank, query focus, MMR) for Arabic and English"
+repository = "https://github.com/codixor/rs-ar-sum"
+readme = "README.md"
+keywords = ["arabic", "summarization", "tf-idf", "textrank", "nlp"]
+categories = ["text-processing"]
+include = ["src/**", "data/**", "tests/**", "README.md", "STUDY.md", "LICENSE-*", "NOTICE"]
+
+[dependencies]
+# Snowball stemmers (MIT); Arabic and English used today, more languages later.
+rust-stemmers = "1.2"
