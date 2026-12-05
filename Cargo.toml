@@ -9,8 +9,11 @@ repository = "https://github.com/codixor/rs-ar-sum"
 readme = "README.md"
 keywords = ["arabic", "urdu", "persian", "summarization", "tf-idf"]
 categories = ["text-processing"]
-include = ["src/**", "data/**", "tests/**", "README.md", "STUDY.md", "LICENSE-*", "NOTICE", "rust-toolchain.toml"]
+include = ["src/**", "data/**", "tests/**", "examples/**", "README.md", "STUDY.md", "LICENSE-*", "NOTICE", "rust-toolchain.toml"]
 
 [dependencies]
 # Snowball stemmers (MIT): Arabic, English and French today; Persian and Urdu use our light stemmers.
 rust-stemmers = "1.2"
+
+[lints.rust]
+unsafe_code = "forbid"

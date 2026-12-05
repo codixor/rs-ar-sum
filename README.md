@@ -1,22 +1,22 @@
 # rs-ar-sum
 
 Extractive text summarisation in pure Rust, for **Arabic, English, French, Persian and Urdu**.
-It returns **verbatim sentences with byte spans**, in document order. Nothing is rewritten, so the summary
-can never invent text. This matters for religious and legal sources.
+It returns **verbatim sentences with byte spans**, in document order. A quotation can lose a condition,
+correction or attribution when surrounding text is removed. Keep the source available for verification.
 
 - TF-IDF sentence vectors with sublinear tf and smoothed idf
 - Centroid scoring (default) or TextRank (PageRank over the sentence-similarity graph)
 - Optional **query focus**: the sentences closest to a question are preferred
-- **MMR** selection, which skips near-duplicate sentences
+- **MMR** selection removes exact repeats and penalizes similarity
 - Arabic normalisation:
   - diacritics, Quranic marks, tatweel and invisible characters removed
   - alef variants unified
   - Arabic-Indic and Persian digits mapped to 0-9
 - Language detected per document, one per script, so Arabic-script and Latin-script text can be mixed
-- Arabic: Light10-style prefixes, then Snowball. English, French: Snowball. Persian, Urdu: light suffix stemmers
+- Arabic article handling, protected cues and Snowball. English and French use Snowball. Persian and Urdu use light suffix stemmers
 - Bundled stopword lists for all five languages (stopwords-iso, MIT)
 - Summary length as a number of sentences, a ratio or a character limit
-- No models, no network, no `unsafe`. Works on mobile, wasm and servers. Built with Rust 1.100 (`rust-toolchain.toml`); MSRV 1.85
+- No inference service or runtime network access. The library forbids first-party unsafe Rust. Development uses Rust 1.100 with declared MSRV 1.85. Verify your target before deployment.
 
 ## Usage
 
@@ -43,7 +43,24 @@ use rs_ar_sum::{Method, Summarizer};
 let s = Summarizer { method: Method::TextRank { damping: 0.85, iterations: 30 }, ..Default::default() };
 ```
 
-Other public helpers:
+## Retain context
+
+Use the extract as navigation. When every qualification matters, keep the complete source.
+An empty list of reviewed ranges requires the full input, including whitespace. A smaller
+budget returns an error. With supplied ranges, the excerpt covers those ranges, all selected
+sentences and everything between them. The caller decides which context is essential.
+
+```rust
+use rs_ar_sum::{Budget, Summarizer, sentences};
+let text = "Visitors may enter. Except on Fridays.";
+let evidence = Summarizer::default().evidence(text, Some("visitors"), Budget::Sentences(1)).unwrap();
+assert_eq!(evidence.source(), text);
+assert!(evidence.context(&[], 10).is_err());
+let required = [sentences(text)[1]];
+assert_eq!(evidence.context(&required, 100).unwrap(), text);
+```
+
+## Public helpers
 
 | Function | What it does |
 |---|---|
@@ -52,6 +69,9 @@ Other public helpers:
 | `fold` | applies the letter folds |
 | `terms` | returns the content terms the ranker sees |
 | `detect` | detects the dominant script |
+| `Span::get`, `Ranked::get` | check UTF-8 boundaries and bounds. Use the same source revision |
+| `Summarizer::explain` | inspect base score, query similarity, position bonus, match status and relevance for every source span |
+| `try_score`, `try_summarize`, `validate` | return typed configuration or workload errors |
 
 ## How it works
 
@@ -60,12 +80,26 @@ Other public helpers:
    - before a non-space character;
    - after an English or French abbreviation (`Dr.`, `Mme.`);
    - after a single capital initial (`J. Smith`).
-2. **Analyse.** Normalise (a zero-width non-joiner becomes a space), drop the stopwords of the word's language, then stem.
-   For Arabic, strip و (when ≥4 letters remain) and the article (وال/بال/كال/فال/لل/ال) before the Snowball stemmer.
-   After stemming, fold ة→ه, ى→ي, ؤ→و, ئ→ي.
-3. **Score.** Each sentence is scored by its cosine similarity to the document centroid, or by its TextRank score. With a query, the score is `(1-w)·base + w·cos(sentence, query)`, with default w = 0.6.
-   Early sentences get a small lead bonus.
-4. **Select.** MMR with λ = 0.7, until the budget is used. Sentences with fewer than 3 content terms are skipped.
+   Digits immediately following ۝ stay with their verse.
+2. **Analyse.** Preserve surface forms alongside stems and selected Arabic and English qualifiers. Keep lexical و in وزارة. Match Arabic stopwords before lossy folding so علي survives. Link explicit cues to the following content term.
+3. **Score.** Use a centroid or matrix-free TextRank. With a query, blend lexical similarity and base relevance. Reduce the lead bonus as query weight rises. At weight one the lead bonus vanishes. Scores are relative ranking signals. Never display them as factual confidence.
+4. **Select.** Deduplicate exact trimmed spans, then apply cached MMR. Generic summaries prefer three or more content terms. Focused matches can be shorter.
+
+## Behavior changes and limits
+
+- A supplied query with positive weight requires shared topical evidence, its numeric literals and explicit cue anchors. An empty or unmatched query can return no sentences. Pass `None` for a generic summary. Negation scope, dialects, units, pronouns and cross-sentence exceptions remain imperfect.
+- Zero budgets return nothing. Ratios must be in 0..=1. Character budgets count Unicode scalar values in the selected spans, excluding separators. Oversize candidates are skipped even for the first choice.
+- Use checked methods for untrusted text. The original convenience methods return empty results on errors. Query weight, MMR lambda and damping must be in 0..=1. Lead bonus must be finite and nonnegative. TextRank accepts 1–100 iterations.
+- Ranking limits are 4 MiB of document text, 8 KiB of active query, 4,096 bytes per normalized document word, 300,000 input words, 50,000 sentences, 200,000 primary terms and 10 million candidate visits during selection. Set tighter application limits on constrained devices. Standalone tokenization helpers do not enforce ranking limits.
+
+## Verify locally
+
+From a Linux source checkout run `bash scripts/security.sh` for formatting, locked checks, Clippy, tests, rustdoc,
+package verification, cargo-deny, RustSec audits and both AddressSanitizer fuzz targets.
+Install Rust 1.100 with rustfmt and Clippy, nightly Rust, a C++ compiler, cargo-deny,
+cargo-audit and cargo-fuzz. Advisory refresh requires network access. The fuzz smoke run
+defaults to 30 seconds per target. Set `FUZZ_SECONDS` for a longer bounded campaign.
+Run `cargo run --locked --example evaluate -- tests/coverage.tsv` for the bilingual fixtures.
 
 The design and the sources behind it are explained in [STUDY.md](STUDY.md).
 
@@ -73,7 +107,7 @@ The design and the sources behind it are explained in [STUDY.md](STUDY.md).
 
 | Language | Status |
 |---|---|
-| Arabic | supported: Light10 prefixes + Snowball |
+| Arabic | article prefixes, protected cues and Snowball |
 | English | supported: Snowball |
 | French | supported: Snowball, French abbreviations in the splitter |
 | Persian | supported: light stemmer (می/نمی, ها/های, تر/ترین, ان/ات), ZWNJ treated as a word break |

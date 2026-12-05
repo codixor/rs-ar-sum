@@ -8,6 +8,13 @@ pub struct Span {
 }
 
 impl Span {
+    /// Slice the original source, returning None for invalid ranges or UTF-8 boundaries.
+    /// Callers storing spans should also retain the document revision.
+    pub fn get<'a>(&self, src: &'a str) -> Option<&'a str> {
+        src.get(self.start..self.end)
+    }
+
+    /// Slice the original source. Panics on invalid boundaries. See [Span::get].
     pub fn text<'a>(&self, src: &'a str) -> &'a str {
         &src[self.start..self.end]
     }
@@ -41,6 +48,12 @@ pub fn sentences(text: &str) -> Vec<Span> {
             continue;
         }
         let mut j = i + 1;
+        // U+06DD encloses the following verse number. Keep its digits in this span.
+        if c == '۝' {
+            while j < chars.len() && matches!(chars[j].1, '0'..='9' | '٠'..='٩' | '۰'..='۹') {
+                j += 1;
+            }
+        }
         if c != '\n' {
             while j < chars.len()
                 && matches!(
@@ -72,10 +85,10 @@ fn period_breaks(text: &str, chars: &[(usize, char)], i: usize) -> bool {
         return false;
     }
     // the word just before the period
-    let wstart = text[..chars[i].0]
-        .rfind(|c: char| c.is_whitespace() || c == '(')
-        .map_or(0, |p| p + 1);
-    let word = &text[wstart..chars[i].0];
+    let word = text[..chars[i].0]
+        .rsplit(|c: char| c.is_whitespace() || c == '(')
+        .next()
+        .unwrap_or_default();
     let mut wc = word.chars();
     if let (Some(first), None) = (wc.next(), wc.next()) {
         if first.is_uppercase() {

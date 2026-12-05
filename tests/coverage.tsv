@@ -1,0 +1,37 @@
+# language 	 hazard 	 query 	 gold top index or - 	 required context indices or - 	 synthetic source
+ar	negation	لا يدخل الزوار	1	1	يدخل الزوار المبنى صباحا. لا يدخل الزوار المبنى صباحا.
+ar	negation-reversed	لن يفتح المتحف	0	0	لن يفتح المتحف صباحا. يفتح المتحف صباحا.
+ar	scope	لا يغادر	1	1	لا يدخل سامي لكنه يغادر. لا يغادر سامي.
+ar	exception	إلا سامي	1	0,1	أعلنت المدرسة قائمة الحضور. يحضر الطلاب جميعا إلا سامي.
+ar	obligation	يجب تسجيل	1	1	يمكن تسجيل الطلب. يجب تسجيل الطلب.
+ar	condition	إذا اكتمل	1	0,1	يسمح بالدخول. يسري التصريح إذا اكتمل التسجيل.
+ar	time	بعد الفجر	1	1	يفتح الباب قبل الفجر. يفتح الباب بعد الفجر.
+ar	digits	الدفعة ۱۲	1	1	الدفعة ١١ مؤجلة. الدفعة ١٢ متاحة.
+ar	name	علي	1	1	الكتاب على الطاولة. كتب علي الرسالة.
+ar	diacritics	الصَّلَاة	1	1	تشرق الشمس صباحا. الصلاة عبادة.
+ar	clitic	الصيام	1	1	تشرق الشمس صباحا. والصيام عبادة.
+ar	lexical-waw	وزارة	1	1	تشرق الشمس صباحا. الوزارة أصدرت بيانا.
+ar	ayah	الفصل الثاني	1	1	الفصل الأول۝١٢ الفصل الثاني۝١٣
+ar	correction	التصريح	0	0,1	صدر التصريح أمس. سحبته اللجنة اليوم.
+ar	attribution	التقرير	1	0,1	نقل المحرر تصريح الباحث. التقرير أولي ويحتاج إلى مراجعة.
+ar	mixed	Rust الإصدار	1	1	صدر كتاب جديد. الإصدار الجديد يدعم Rust.
+ar	unanswerable	الزكاة	-	-	تشرق الشمس صباحا. يفتح المتحف أبوابه.
+ar	missing-negation	لا يدخل الزوار	-	-	يدخل الزوار صباحا. يغادر الزوار مساء.
+en	negation	visitors do not enter	1	1	Visitors enter the building. Visitors do not enter the building.
+en	contraction	not enter	0	0	Visitors don’t enter the building. Visitors enter the building.
+en	scope	not leave	1	1	Do not enter. Do not leave.
+en	exception	unless closed	1	0,1	Visitors may enter. Access continues unless closed.
+en	obligation	must register	1	1	Visitors may register. Visitors must register.
+en	condition	if approved	1	0,1	A permit is available. It applies if approved.
+en	time	after sunrise	1	1	Gates open before sunrise. Gates open after sunrise.
+en	digits	invoice 12	1	1	Invoice 11 was paid. Invoice 12 is pending.
+en	actor	Mariam signed	1	1	Omar signed the permit. Mariam signed the permit.
+en	decimal	rate 3.5	1	1	The rate was 3.6 percent. The rate was 3.5 percent.
+en	correction	estimate	0	0,1	The estimate was 30 units. A correction reduced it to 20.
+en	attribution	bridge	1	0,1	A witness described the closure. The bridge was reportedly closed.
+en	uncertainty	rainfall	0	0,1	Rainfall may increase. The forecast is preliminary.
+en	definition	permit	1	0,1	Residents means registered tenants. Residents need a permit.
+en	mixed	Dubai تصريح	1	1	The museum closed early. Dubai updated the تصريح process.
+en	abbreviation	Smith	1	1	The meeting ended. Dr. Smith signed the report.
+en	unanswerable	zakat	-	-	The museum opens at dawn. Visitors arrive early.
+en	missing-negation	not enter	-	-	Visitors enter the building. Visitors leave early.

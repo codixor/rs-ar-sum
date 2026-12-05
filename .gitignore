@@ -1,4 +1,7 @@
 /target
-Cargo.lock
+/fuzz/target
+/fuzz/artifacts
+/fuzz/corpus
+/fuzz/coverage
 .DS_Store
 ._*

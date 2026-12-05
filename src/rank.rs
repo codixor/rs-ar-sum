@@ -1,71 +1,93 @@
-//! Sentence vectors, scoring and selection.
+//! Bounded extractive ranking. All publicly returned spans refer to the original document.
+use crate::analyze::{Analysis, Analyzer};
+use crate::graph::{self, Vector};
+use crate::{Lang, Span, sentences};
+use std::collections::{BTreeMap, HashSet};
 
-use crate::lang::{Lang, detect_arabic_script, detect_latin, is_arabic};
-use crate::light;
-use crate::normalize::{fold, normalize};
-use crate::split::{Span, sentences};
-use crate::stop::stopwords;
-use rust_stemmers::Stemmer;
-use std::collections::HashMap;
-
-/// How sentences are scored before selection.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Method {
-    /// Cosine similarity of each sentence's TF-IDF vector to the document centroid.
+    /// Cosine similarity to the sum of unit sentence vectors.
     Centroid,
-    /// TextRank: PageRank over the sentence cosine-similarity graph.
+    /// Cosine graph PageRank. Damping must be in 0..=1 and iterations in 1..=100.
     TextRank { damping: f32, iterations: usize },
 }
 
-/// Summary length.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Budget {
-    /// At most this many sentences.
+    /// Hard upper bound on selected sentences.
     Sentences(usize),
-    /// This fraction of the sentences (rounded up, at least one).
+    /// Fraction in 0..=1, rounded up. Zero selects nothing.
     Ratio(f32),
-    /// Up to this many characters of sentence text (always at least one sentence).
+    /// Hard cap on Unicode scalar values in the returned spans. Separators are extra.
     Chars(usize),
 }
 
-/// A selected sentence.
+/// Checked methods distinguish invalid settings and workload limits from no matching passage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RankError {
+    InvalidParameter(&'static str),
+    LimitExceeded(&'static str),
+}
+impl std::fmt::Display for RankError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidParameter(name) => write!(f, "invalid ranking parameter {name}"),
+            Self::LimitExceeded(name) => write!(f, "ranking limit exceeded for {name}"),
+        }
+    }
+}
+impl std::error::Error for RankError {}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ranked {
-    /// Index of the sentence in the document.
+    /// Zero-based position in the split document.
     pub index: usize,
-    /// Byte range in the original text.
+    /// Byte range in the unchanged input.
     pub span: Span,
-    /// Final score used for selection (before redundancy penalty).
+    /// Relevance before the MMR penalty. This is not a confidence probability.
     pub score: f32,
 }
-
 impl Ranked {
+    /// Panics on invalid boundaries. Use [Self::get] for untrusted ranges.
     pub fn text<'a>(&self, src: &'a str) -> &'a str {
         self.span.text(src)
     }
+    /// Check bounds and UTF-8 boundaries. The caller must verify the source revision.
+    pub fn get<'a>(&self, src: &'a str) -> Option<&'a str> {
+        self.span.get(src)
+    }
 }
 
-/// Configuration. `Summarizer::default()` is centroid scoring, query weight 0.6, MMR lambda 0.7,
-/// a mild lead bonus, sentences under 3 terms skipped and languages detected per document.
+/// Components in document order, before length, deduplication and diversity selection.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SentenceScore {
+    pub span: Span,
+    pub base: f32,
+    pub query_similarity: Option<f32>,
+    pub lead: f32,
+    /// False when a focused request lacks qualifying evidence in this sentence.
+    pub matches_focus: bool,
+    pub relevance: f32,
+}
+
 #[derive(Debug, Clone)]
 pub struct Summarizer {
     pub method: Method,
-    /// Weight of query similarity when a query is given (0 = ignore query, 1 = query only).
+    /// Zero ignores the query. One ranks matching passages solely by query similarity.
     pub query_weight: f32,
-    /// MMR trade-off: 1 = pure relevance, lower values push away sentences similar to ones already picked.
+    /// Relevance share in MMR. One disables the redundancy penalty.
     pub mmr_lambda: f32,
-    /// Extra score for early sentences: `lead_bonus / (1 + index)`.
+    /// Position preference before scaling by the generic relevance share.
     pub lead_bonus: f32,
-    /// Sentences with fewer content terms are never picked (unless nothing else is left).
+    /// Generic summaries prefer sentences with this many primary terms.
     pub min_terms: usize,
-    /// Force the language of one script (e.g. `Some(Lang::Urdu)` for Arabic-script words). `None`
-    /// detects both script languages from the document.
+    /// Force one script's language and detect the other from the document.
     pub lang: Option<Lang>,
 }
-
 impl Default for Summarizer {
     fn default() -> Self {
-        Summarizer {
+        Self {
             method: Method::Centroid,
             query_weight: 0.6,
             mmr_lambda: 0.7,
@@ -76,267 +98,325 @@ impl Default for Summarizer {
     }
 }
 
-type Vector = HashMap<u32, f32>;
-
-/// Analyses words with one language per script, chosen per document (or forced by the caller).
-struct Analyzer {
-    script_ar: Lang,
-    script_latin: Lang,
-    stem_ar: Option<Stemmer>,
-    stem_latin: Option<Stemmer>,
-}
-
-impl Analyzer {
-    fn for_text(text: &str, forced: Option<Lang>) -> Self {
-        let mut script_ar = detect_arabic_script(text);
-        let mut script_latin = detect_latin(text);
-        match forced {
-            Some(l) if l.arabic_script() => script_ar = l,
-            Some(l) => script_latin = l,
-            None => {}
-        }
-        Analyzer {
-            script_ar,
-            script_latin,
-            stem_ar: script_ar.algorithm().map(Stemmer::create),
-            stem_latin: script_latin.algorithm().map(Stemmer::create),
-        }
-    }
-
-    /// Content terms of `text`: normalised, stopwords removed, stemmed by language, folded.
-    fn terms(&self, text: &str) -> Vec<String> {
-        let norm = normalize(text);
-        norm.split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .filter_map(|w| {
-                let (lang, stemmer) = if w.chars().any(is_arabic) {
-                    (self.script_ar, self.stem_ar.as_ref())
-                } else {
-                    (self.script_latin, self.stem_latin.as_ref())
-                };
-                let stop = stopwords(lang);
-                if stop.contains(w) || stop.contains(&fold(w)) {
-                    return None;
-                }
-                if w.chars().count() < 2 && !w.chars().all(|c| c.is_ascii_digit()) {
-                    return None;
-                }
-                let stem: String = match (lang, stemmer) {
-                    (Lang::Arabic, Some(st)) => st.stem(light::arabic_prefixes(w)).into_owned(),
-                    (Lang::Persian, _) => light::persian(w).to_string(),
-                    (Lang::Urdu, _) => light::urdu(w).to_string(),
-                    (_, Some(st)) => st.stem(w).into_owned(),
-                    (_, None) => w.to_string(),
-                };
-                let stem = fold(&stem);
-                Some(if stem.is_empty() { fold(w) } else { stem })
-            })
-            .collect()
-    }
-}
-
-/// The content terms the ranker sees for `text` (normalised, stopwords removed, stemmed, folded),
-/// with languages detected from `text` itself. Useful for keyword checks and debugging.
-pub fn terms(text: &str) -> Vec<String> {
-    Analyzer::for_text(text, None).terms(text)
-}
-
-fn cosine(a: &Vector, b: &Vector) -> f32 {
-    let (small, large) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    let dot: f32 = small
-        .iter()
-        .filter_map(|(k, v)| large.get(k).map(|w| v * w))
-        .sum();
-    let na: f32 = a.values().map(|v| v * v).sum::<f32>().sqrt();
-    let nb: f32 = b.values().map(|v| v * v).sum::<f32>().sqrt();
-    if na == 0.0 || nb == 0.0 {
-        0.0
+fn fraction(name: &'static str, value: f32) -> Result<(), RankError> {
+    if (0.0..=1.0).contains(&value) {
+        Ok(())
     } else {
-        dot / (na * nb)
+        Err(RankError::InvalidParameter(name))
     }
+}
+fn limit(name: &'static str, value: usize, max: usize) -> Result<(), RankError> {
+    if value > max {
+        Err(RankError::LimitExceeded(name))
+    } else {
+        Ok(())
+    }
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Feature<'a> {
+    Stem(&'a str),
+    Surface(&'a str),
+    Anchor(&'static str, &'a str),
+}
+
+fn features(a: &Analysis) -> impl Iterator<Item = (Feature<'_>, f64)> {
+    a.terms
+        .iter()
+        .map(|s| (Feature::Stem(s), 1.0))
+        .chain(a.surfaces.iter().map(|s| (Feature::Surface(s), 1.1)))
+        .chain(
+            a.anchors
+                .iter()
+                .map(|(kind, s)| (Feature::Anchor(kind, s), 2.0)),
+        )
+}
+
+// Stable integer IDs and sorted sparse rows make tie handling reproducible.
+// Include unseen query features in its norm, but never in document frequencies.
+fn vectors(docs: &[Analysis], query: Option<&Analysis>) -> (Vec<Vector>, Option<Vector>, usize) {
+    let mut ids = BTreeMap::new();
+    let mut df = Vec::new();
+    let mut weights = Vec::new();
+    let mut rows = Vec::new();
+    for (i, a) in docs.iter().chain(query).enumerate() {
+        let mut row = Vector::new();
+        for (feature, weight) in features(a) {
+            let id = *ids.entry(feature).or_insert_with(|| {
+                df.push(0usize);
+                weights.push(weight);
+                df.len() - 1
+            });
+            *row.entry(id).or_default() += 1.0;
+        }
+        if i < docs.len() {
+            for &id in row.keys() {
+                df[id] += 1;
+            }
+        }
+        rows.push(row);
+    }
+    for row in &mut rows {
+        for (&id, tf) in row.iter_mut() {
+            let idf = ((1.0 + docs.len() as f64) / (1.0 + df[id] as f64)).ln() + 1.0;
+            *tf = weights[id] * (1.0 + tf.ln()) * idf;
+        }
+        graph::unit(row);
+    }
+    let q = if query.is_some() { rows.pop() } else { None };
+    (rows, q, df.len())
+}
+
+struct Document {
+    rows: Vec<Vector>,
+    sizes: Vec<usize>,
+    scores: Vec<SentenceScore>,
+    focused: bool,
 }
 
 impl Summarizer {
-    /// Scores every sentence of `text`. Returns (spans, scores) in document order.
-    pub fn score(&self, text: &str, query: Option<&str>) -> (Vec<Span>, Vec<f32>) {
-        let (spans, vecs, qv, sizes) = self.vectors(text, query);
-        let scores = self.relevance(&vecs, qv.as_ref(), &sizes);
-        (spans, scores)
-    }
-
-    /// Picks summary sentences, returned in document order.
-    pub fn summarize(&self, text: &str, query: Option<&str>, budget: Budget) -> Vec<Ranked> {
-        let (spans, vecs, qv, sizes) = self.vectors(text, query);
-        if spans.is_empty() {
-            return Vec::new();
+    pub fn validate(&self) -> Result<(), RankError> {
+        fraction("query_weight", self.query_weight)?;
+        fraction("mmr_lambda", self.mmr_lambda)?;
+        if !self.lead_bonus.is_finite() || self.lead_bonus < 0.0 {
+            return Err(RankError::InvalidParameter("lead_bonus"));
         }
-        let rel = self.relevance(&vecs, qv.as_ref(), &sizes);
-        let n = spans.len();
-        let max_n = match budget {
-            Budget::Sentences(k) => k.max(1).min(n),
-            Budget::Ratio(r) => ((n as f32 * r.clamp(0.0, 1.0)).ceil() as usize).clamp(1, n),
-            Budget::Chars(_) => n,
-        };
-        let eligible: Vec<usize> = {
-            let e: Vec<usize> = (0..n).filter(|&i| sizes[i] >= self.min_terms).collect();
-            if e.is_empty() { (0..n).collect() } else { e }
-        };
-        let mut picked: Vec<usize> = Vec::new();
-        let mut chars = 0usize;
-        while picked.len() < max_n {
-            let best = eligible
-                .iter()
-                .copied()
-                .filter(|i| !picked.contains(i))
-                .map(|i| {
-                    let red = picked
-                        .iter()
-                        .map(|&j| cosine(&vecs[i], &vecs[j]))
-                        .fold(0.0f32, f32::max);
-                    (i, self.mmr_lambda * rel[i] - (1.0 - self.mmr_lambda) * red)
-                })
-                .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)));
-            let Some((i, _)) = best else { break };
-            if let Budget::Chars(limit) = budget {
-                let len = spans[i].text(text).chars().count();
-                if !picked.is_empty() && chars + len > limit {
-                    break;
-                }
-                chars += len;
+        if let Method::TextRank {
+            damping,
+            iterations,
+        } = self.method
+        {
+            fraction("damping", damping)?;
+            if !(1..=100).contains(&iterations) {
+                return Err(RankError::InvalidParameter("iterations"));
             }
-            picked.push(i);
         }
-        picked.sort_unstable();
-        picked
-            .into_iter()
-            .map(|i| Ranked {
-                index: i,
-                span: spans[i],
-                score: rel[i],
-            })
-            .collect()
+        Ok(())
     }
 
-    #[allow(clippy::type_complexity)]
-    fn vectors(
-        &self,
-        text: &str,
-        query: Option<&str>,
-    ) -> (Vec<Span>, Vec<Vector>, Option<Vector>, Vec<usize>) {
-        let an = Analyzer::for_text(text, self.lang);
+    fn document(&self, text: &str, query: Option<&str>) -> Result<Document, RankError> {
+        self.validate()?;
+        let query = query.filter(|_| self.query_weight > 0.0);
+        limit("document bytes", text.len(), 4 * 1024 * 1024)?;
+        limit("query bytes", query.map_or(0, str::len), 8192)?;
+        // Reject pathological single lines before allocating per-token analysis
+        // or sending an unbounded word to a language stemmer.
+        let normalized = crate::normalize(text);
+        let mut words = 0;
+        for word in normalized
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+        {
+            limit("word bytes", word.len(), 4096)?;
+            words += 1;
+            limit("input words", words, 300_000)?;
+        }
+        drop(normalized);
         let spans = sentences(text);
-        let mut ids: HashMap<String, u32> = HashMap::new();
-        let docs: Vec<Vec<u32>> = spans
-            .iter()
-            .map(|s| {
-                an.terms(s.text(text))
-                    .into_iter()
-                    .map(|t| {
-                        let next = ids.len() as u32;
-                        *ids.entry(t).or_insert(next)
-                    })
-                    .collect()
-            })
-            .collect();
-        let n = docs.len() as f32;
-        let mut df: HashMap<u32, f32> = HashMap::new();
-        for d in &docs {
-            let mut seen: Vec<u32> = d.clone();
-            seen.sort_unstable();
-            seen.dedup();
-            for t in seen {
-                *df.entry(t).or_default() += 1.0;
-            }
+        limit("sentences", spans.len(), 50_000)?;
+        let an = Analyzer::new(text, self.lang);
+        let q = query.map(|s| an.analyze(s));
+        let mut docs = Vec::with_capacity(spans.len());
+        let mut total = 0;
+        for span in &spans {
+            let a = an.analyze(span.text(text));
+            total += a.terms.len();
+            limit("content terms", total, 200_000)?;
+            docs.push(a);
         }
-        // smoothed idf: never zero, so words in every sentence still count a little
-        let idf = |t: &u32| ((1.0 + n) / (1.0 + df.get(t).copied().unwrap_or(0.0))).ln() + 1.0;
-        let tfidf = |d: &[u32]| -> Vector {
-            let mut v = Vector::new();
-            for t in d {
-                *v.entry(*t).or_default() += 1.0;
-            }
-            // sublinear tf
-            for (t, c) in v.iter_mut() {
-                *c = (1.0 + c.ln()) * idf(t);
-            }
-            v
-        };
-        let sizes = docs.iter().map(Vec::len).collect();
-        let vecs: Vec<Vector> = docs.iter().map(|d| tfidf(d)).collect();
-        let qv = query.map(|q| {
-            let qt: Vec<u32> = an
-                .terms(q)
-                .into_iter()
-                .filter_map(|t| ids.get(&t).copied())
-                .collect();
-            tfidf(&qt)
-        });
-        (spans, vecs, qv, sizes)
-    }
-
-    fn relevance(&self, vecs: &[Vector], qv: Option<&Vector>, sizes: &[usize]) -> Vec<f32> {
-        let n = vecs.len();
-        let base: Vec<f32> = match self.method {
-            Method::Centroid => {
-                let mut c = Vector::new();
-                for v in vecs {
-                    let norm: f32 = v.values().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
-                    for (k, x) in v {
-                        *c.entry(*k).or_default() += x / norm;
-                    }
-                }
-                vecs.iter().map(|v| cosine(v, &c)).collect()
-            }
+        let (rows, qv, width) = vectors(&docs, q.as_ref());
+        let base = match self.method {
+            Method::Centroid => graph::centroid(&rows),
             Method::TextRank {
                 damping,
                 iterations,
-            } => {
-                let w: Vec<Vec<f32>> = (0..n)
-                    .map(|i| {
-                        (0..n)
-                            .map(|j| {
-                                if i == j {
-                                    0.0
-                                } else {
-                                    cosine(&vecs[i], &vecs[j])
-                                }
-                            })
-                            .collect()
-                    })
-                    .collect();
-                let out: Vec<f32> = w.iter().map(|r| r.iter().sum()).collect();
-                let mut pr = vec![1.0 / n as f32; n];
-                for _ in 0..iterations {
-                    let next: Vec<f32> = (0..n)
-                        .map(|i| {
-                            let s: f32 = (0..n)
-                                .filter(|&j| out[j] > 0.0)
-                                .map(|j| w[j][i] / out[j] * pr[j])
-                                .sum();
-                            (1.0 - damping) / n as f32 + damping * s
-                        })
-                        .collect();
-                    pr = next;
-                }
-                let mx = pr.iter().copied().fold(0.0f32, f32::max).max(1e-9);
-                pr.into_iter().map(|p| p / mx).collect()
-            }
+            } => graph::text_rank(&rows, width, damping.into(), iterations),
         };
-        let q = qv.filter(|q| !q.is_empty());
-        (0..n)
-            .map(|i| {
-                let mut s = match q {
-                    Some(q) => {
-                        (1.0 - self.query_weight) * base[i]
-                            + self.query_weight * cosine(&vecs[i], q)
-                    }
-                    None => base[i],
-                };
-                if sizes[i] > 0 {
-                    s += self.lead_bonus / (1.0 + i as f32);
+        let mut scores = Vec::with_capacity(spans.len());
+        for (i, span) in spans.into_iter().enumerate() {
+            let doc = &docs[i];
+            let matches_focus = q.as_ref().is_none_or(|q| doc.matches(q));
+            let similarity = qv
+                .as_ref()
+                .map(|v| graph::dot(&rows[i], v).clamp(0.0, 1.0) as f32);
+            let base = base[i] as f32;
+            let weight = if q.is_some() { self.query_weight } else { 0.0 };
+            let lead = if doc.terms.is_empty() {
+                0.0
+            } else {
+                (1.0 - weight) * self.lead_bonus / (1 + i) as f32
+            };
+            let relevance = if matches_focus {
+                (1.0 - weight) * base + weight * similarity.unwrap_or_default() + lead
+            } else {
+                0.0
+            };
+            scores.push(SentenceScore {
+                span,
+                base,
+                query_similarity: similarity,
+                lead,
+                matches_focus,
+                relevance,
+            });
+        }
+        Ok(Document {
+            rows,
+            sizes: docs.iter().map(|a| a.terms.len()).collect(),
+            scores,
+            focused: q.is_some(),
+        })
+    }
+
+    /// Explain the ranker without treating lexical similarity as factual verification.
+    pub fn explain(
+        &self,
+        text: &str,
+        query: Option<&str>,
+    ) -> Result<Vec<SentenceScore>, RankError> {
+        Ok(self.document(text, query)?.scores)
+    }
+    pub fn try_score(
+        &self,
+        text: &str,
+        query: Option<&str>,
+    ) -> Result<(Vec<Span>, Vec<f32>), RankError> {
+        Ok(self
+            .explain(text, query)?
+            .into_iter()
+            .map(|s| (s.span, s.relevance))
+            .unzip())
+    }
+    /// Returns empty vectors on invalid input or limits. Use [Self::try_score] for diagnostics.
+    pub fn score(&self, text: &str, query: Option<&str>) -> (Vec<Span>, Vec<f32>) {
+        self.try_score(text, query).unwrap_or_default()
+    }
+    /// Returns no passages on errors or unmatched focus. Use [Self::try_summarize] for diagnostics.
+    pub fn summarize(&self, text: &str, query: Option<&str>, budget: Budget) -> Vec<Ranked> {
+        self.try_summarize(text, query, budget).unwrap_or_default()
+    }
+    /// Hard budget, original order. A supplied nonzero-weight query requires topical overlap
+    /// and matching explicit cue anchors. These checks cannot prove that the text answers a question.
+    pub fn try_summarize(
+        &self,
+        text: &str,
+        query: Option<&str>,
+        budget: Budget,
+    ) -> Result<Vec<Ranked>, RankError> {
+        self.validate()?;
+        if let Budget::Ratio(r) = budget {
+            fraction("ratio", r)?;
+        }
+        if matches!(
+            budget,
+            Budget::Sentences(0) | Budget::Chars(0) | Budget::Ratio(0.0)
+        ) {
+            return Ok(vec![]);
+        }
+        let doc = self.document(text, query)?;
+        let n = doc.rows.len();
+        let (count, mut remaining) = match budget {
+            Budget::Sentences(k) => (k, usize::MAX),
+            Budget::Ratio(r) => (((n as f32 * r).ceil() as usize).max(1), usize::MAX),
+            Budget::Chars(c) => (n, c),
+        };
+        let mut seen = HashSet::new();
+        let mut choices = Vec::new();
+        for (i, s) in doc.scores.iter().enumerate() {
+            if !s.matches_focus {
+                continue;
+            }
+            let raw = s.span.text(text);
+            let len = raw.chars().count();
+            if len <= remaining && seen.insert(raw) {
+                choices.push((i, len, 0.0_f64));
+            }
+        }
+        if !doc.focused
+            && choices
+                .iter()
+                .any(|&(i, _, _)| doc.sizes[i] >= self.min_terms)
+        {
+            choices.retain(|&(i, _, _)| doc.sizes[i] >= self.min_terms);
+        }
+        let lambda = f64::from(self.mmr_lambda);
+        let mut selected = Vec::new();
+        let mut work = 0;
+        while !choices.is_empty() && selected.len() < count {
+            work += choices.len();
+            limit("selection work", work, 10_000_000)?;
+            let value = |(i, _, red): (usize, usize, f64)| {
+                lambda * f64::from(doc.scores[i].relevance) - (1.0 - lambda) * red
+            };
+            let best = choices
+                .iter()
+                .enumerate()
+                .max_by(|(_, a), (_, b)| {
+                    value(**a)
+                        .total_cmp(&value(**b))
+                        .then_with(|| b.0.cmp(&a.0))
+                })
+                .unwrap()
+                .0;
+            let (index, len, _) = choices.swap_remove(best);
+            let s = doc.scores[index];
+            selected.push(Ranked {
+                index,
+                span: s.span,
+                score: s.relevance,
+            });
+            remaining -= len;
+            if selected.len() == count {
+                break;
+            }
+            choices.retain(|&(_, len, _)| len <= remaining);
+            if lambda < 1.0 {
+                for (i, _, red) in &mut choices {
+                    *red = red.max(graph::dot(&doc.rows[*i], &doc.rows[index]));
                 }
-                s
-            })
-            .collect()
+            }
+        }
+        selected.sort_unstable_by_key(|r| r.index);
+        Ok(selected)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_mmr_agrees_with_recomputing_every_pair() {
+        let text = "Copper cable carries current. Copper wire carries current. Birds migrate south. Solar panels supply current. Migrating birds fly south. Copper roofs age.";
+        for lambda in [0.0, 0.3, 0.7, 1.0] {
+            let s = Summarizer {
+                min_terms: 0,
+                mmr_lambda: lambda,
+                ..Default::default()
+            };
+            let d = s.document(text, None).unwrap();
+            let mut picked: Vec<usize> = vec![];
+            while picked.len() < d.rows.len() {
+                let score = |i: usize| {
+                    let red = picked
+                        .iter()
+                        .map(|&j| graph::dot(&d.rows[i], &d.rows[j]))
+                        .fold(0.0, f64::max);
+                    f64::from(lambda) * f64::from(d.scores[i].relevance)
+                        - (1.0 - f64::from(lambda)) * red
+                };
+                let next = (0..d.rows.len())
+                    .filter(|i| !picked.contains(i))
+                    .max_by(|&i, &j| score(i).total_cmp(&score(j)).then(j.cmp(&i)))
+                    .unwrap();
+                picked.push(next);
+                let mut expected = picked.clone();
+                expected.sort_unstable();
+                let actual = s
+                    .try_summarize(text, None, Budget::Sentences(picked.len()))
+                    .unwrap();
+                assert_eq!(actual.iter().map(|r| r.index).collect::<Vec<_>>(), expected);
+            }
+        }
     }
 }
