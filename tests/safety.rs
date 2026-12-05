@@ -21,13 +21,13 @@ fn adjacent_quoted_endings_keep_exact_offsets_and_hit_the_sentence_limit() {
 #[test]
 fn bounded_abbreviation_scan_preserves_initials_and_rejects_suffix_matches() {
     for text in [
-        "(Sept. meeting)",
+        "(Prof. Martin)",
         "É. Martin arrived.",
         "رقم\u{2003}Mme. Dupont",
     ] {
         assert_eq!(sentences(text).len(), 1, "{text}");
     }
-    assert_eq!(sentences("UnrelatedSept. Next.").len(), 2);
+    assert_eq!(sentences("UnrelatedProf. Next.").len(), 2);
 }
 
 #[test]
