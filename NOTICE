@@ -6,6 +6,9 @@ Third-party data bundled in this crate
 
 data/stopwords/ar.txt  stopwords-iso/stopwords-ar, commit 4a421ac9875b325909df7e4b7392c31eae047795
 data/stopwords/en.txt  stopwords-iso/stopwords-en, commit ccc8898188850d8fb019d5f69c14a6635c3bd115
+data/stopwords/fr.txt  stopwords-iso/stopwords-fr, commit 069f556be89f2f08de2f1b8313084bb4610f30b4
+data/stopwords/fa.txt  stopwords-iso/stopwords-fa, commit ca084a92b2bed8ecfcfbc668368ce90d4dc48422
+data/stopwords/ur.txt  stopwords-iso/stopwords-ur, commit eff1b4c5e3fc56ecc4ae197fc8f2bac043a87ea3
   https://github.com/stopwords-iso
   MIT License, Copyright (c) 2016 Gene Diaz. Full texts in data/stopwords/LICENSE-stopwords-*.txt.
 

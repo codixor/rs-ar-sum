@@ -15,12 +15,14 @@ impl Span {
 
 const ABBREV: &[&str] = &[
     "mr", "mrs", "ms", "dr", "prof", "st", "vs", "etc", "jr", "sr", "inc", "ltd", "co", "no",
-    "fig", "e.g", "i.e", "al",
+    "fig", "e.g", "i.e", "al", // English
+    "mme", "mmes", "mlle", "mm", "cf", "env", "art", "chap", "vol", "éd", "ste", "av",
+    "apr", // French
 ];
 
 /// Splits `text` into sentences. Breaks on `. ! ? … ؟ ۔ ۝` and on line breaks. A period does not break
-/// inside a number (`3.14`), before a non-space character (`e.g.x`, URLs), after a known English
-/// abbreviation (`Dr.`) or after a single capital initial (`J. Smith`). Closing quotes and brackets stay
+/// inside a number (`3.14`), before a non-space character (`e.g.x`, URLs), after a known English or
+/// French abbreviation (`Dr.`) or after a single capital initial (`J. Smith`). Closing quotes and brackets stay
 /// with their sentence. Pieces without any letter or digit are dropped.
 pub fn sentences(text: &str) -> Vec<Span> {
     let chars: Vec<(usize, char)> = text.char_indices().collect();

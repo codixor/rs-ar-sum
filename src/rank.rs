@@ -1,6 +1,7 @@
 //! Sentence vectors, scoring and selection.
 
-use crate::lang::{Lang, is_arabic};
+use crate::lang::{Lang, detect_arabic_script, detect_latin, is_arabic};
+use crate::light;
 use crate::normalize::{fold, normalize};
 use crate::split::{Span, sentences};
 use crate::stop::stopwords;
@@ -45,7 +46,7 @@ impl Ranked {
 }
 
 /// Configuration. `Summarizer::default()` is centroid scoring, query weight 0.6, MMR lambda 0.7,
-/// a mild lead bonus and sentences under 3 terms skipped.
+/// a mild lead bonus, sentences under 3 terms skipped and languages detected per document.
 #[derive(Debug, Clone)]
 pub struct Summarizer {
     pub method: Method,
@@ -57,6 +58,9 @@ pub struct Summarizer {
     pub lead_bonus: f32,
     /// Sentences with fewer content terms are never picked (unless nothing else is left).
     pub min_terms: usize,
+    /// Force the language of one script (e.g. `Some(Lang::Urdu)` for Arabic-script words). `None`
+    /// detects both script languages from the document.
+    pub lang: Option<Lang>,
 }
 
 impl Default for Summarizer {
@@ -67,71 +71,74 @@ impl Default for Summarizer {
             mmr_lambda: 0.7,
             lead_bonus: 0.05,
             min_terms: 3,
+            lang: None,
         }
     }
 }
 
 type Vector = HashMap<u32, f32>;
 
+/// Analyses words with one language per script, chosen per document (or forced by the caller).
 struct Analyzer {
-    ar: Stemmer,
-    en: Stemmer,
+    script_ar: Lang,
+    script_latin: Lang,
+    stem_ar: Option<Stemmer>,
+    stem_latin: Option<Stemmer>,
 }
 
 impl Analyzer {
-    fn new() -> Self {
+    fn for_text(text: &str, forced: Option<Lang>) -> Self {
+        let mut script_ar = detect_arabic_script(text);
+        let mut script_latin = detect_latin(text);
+        match forced {
+            Some(l) if l.arabic_script() => script_ar = l,
+            Some(l) => script_latin = l,
+            None => {}
+        }
         Analyzer {
-            ar: Stemmer::create(Lang::Arabic.algorithm()),
-            en: Stemmer::create(Lang::English.algorithm()),
+            script_ar,
+            script_latin,
+            stem_ar: script_ar.algorithm().map(Stemmer::create),
+            stem_latin: script_latin.algorithm().map(Stemmer::create),
         }
     }
 
-    /// Content terms of `text`: normalised, stopwords removed, stemmed by script, folded.
+    /// Content terms of `text`: normalised, stopwords removed, stemmed by language, folded.
     fn terms(&self, text: &str) -> Vec<String> {
         let norm = normalize(text);
-        let stop = stopwords();
         norm.split(|c: char| !c.is_alphanumeric())
             .filter(|w| !w.is_empty())
-            .filter(|w| !stop.contains(*w) && !stop.contains(&fold(w)))
-            .filter(|w| w.chars().count() > 1 || w.chars().all(|c| c.is_ascii_digit()))
-            .map(|w| {
-                let stem = if w.chars().any(is_arabic) {
-                    self.ar.stem(strip_prefixes(w))
+            .filter_map(|w| {
+                let (lang, stemmer) = if w.chars().any(is_arabic) {
+                    (self.script_ar, self.stem_ar.as_ref())
                 } else {
-                    self.en.stem(w)
+                    (self.script_latin, self.stem_latin.as_ref())
+                };
+                let stop = stopwords(lang);
+                if stop.contains(w) || stop.contains(&fold(w)) {
+                    return None;
+                }
+                if w.chars().count() < 2 && !w.chars().all(|c| c.is_ascii_digit()) {
+                    return None;
+                }
+                let stem: String = match (lang, stemmer) {
+                    (Lang::Arabic, Some(st)) => st.stem(light::arabic_prefixes(w)).into_owned(),
+                    (Lang::Persian, _) => light::persian(w).to_string(),
+                    (Lang::Urdu, _) => light::urdu(w).to_string(),
+                    (_, Some(st)) => st.stem(w).into_owned(),
+                    (_, None) => w.to_string(),
                 };
                 let stem = fold(&stem);
-                if stem.is_empty() { fold(w) } else { stem }
+                Some(if stem.is_empty() { fold(w) } else { stem })
             })
             .collect()
     }
 }
 
-/// Light10-style prefix removal (Larkey, Ballesteros & Connell 2002): a leading و when more than 3
-/// letters remain, then one of وال بال كال فال لل ال when at least 2 letters remain. The Snowball
-/// Arabic stemmer does not remove the conjunction و, so «والصيام» and «الصيام» would otherwise differ.
-fn strip_prefixes(w: &str) -> &str {
-    let len = |s: &str| s.chars().count();
-    let mut w = w;
-    if let Some(rest) = w.strip_prefix('و') {
-        if len(rest) >= 3 {
-            w = rest;
-        }
-    }
-    for p in ["وال", "بال", "كال", "فال", "لل", "ال"] {
-        if let Some(rest) = w.strip_prefix(p) {
-            if len(rest) >= 2 {
-                return rest;
-            }
-        }
-    }
-    w
-}
-
-/// The content terms the ranker sees for `text` (normalised, stopwords removed, stemmed, folded).
-/// Useful for keyword checks and debugging.
+/// The content terms the ranker sees for `text` (normalised, stopwords removed, stemmed, folded),
+/// with languages detected from `text` itself. Useful for keyword checks and debugging.
 pub fn terms(text: &str) -> Vec<String> {
-    Analyzer::new().terms(text)
+    Analyzer::for_text(text, None).terms(text)
 }
 
 fn cosine(a: &Vector, b: &Vector) -> f32 {
@@ -216,7 +223,7 @@ impl Summarizer {
         text: &str,
         query: Option<&str>,
     ) -> (Vec<Span>, Vec<Vector>, Option<Vector>, Vec<usize>) {
-        let an = Analyzer::new();
+        let an = Analyzer::for_text(text, self.lang);
         let spans = sentences(text);
         let mut ids: HashMap<String, u32> = HashMap::new();
         let docs: Vec<Vec<u32>> = spans

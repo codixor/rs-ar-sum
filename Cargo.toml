@@ -1,16 +1,16 @@
 [package]
 name = "rs-ar-sum"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
-description = "Extractive summarisation by sentence ranking (TF-IDF centroid, TextRank, query focus, MMR) for Arabic and English"
+description = "Extractive summarisation by sentence ranking (TF-IDF centroid, TextRank, query focus, MMR) for Arabic, English, French, Persian and Urdu"
 repository = "https://github.com/codixor/rs-ar-sum"
 readme = "README.md"
-keywords = ["arabic", "summarization", "tf-idf", "textrank", "nlp"]
+keywords = ["arabic", "urdu", "persian", "summarization", "tf-idf"]
 categories = ["text-processing"]
-include = ["src/**", "data/**", "tests/**", "README.md", "STUDY.md", "LICENSE-*", "NOTICE"]
+include = ["src/**", "data/**", "tests/**", "README.md", "STUDY.md", "LICENSE-*", "NOTICE", "rust-toolchain.toml"]
 
 [dependencies]
-# Snowball stemmers (MIT); Arabic and English used today, more languages later.
+# Snowball stemmers (MIT): Arabic, English and French today; Persian and Urdu use our light stemmers.
 rust-stemmers = "1.2"

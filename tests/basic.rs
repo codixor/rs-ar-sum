@@ -92,3 +92,9 @@ fn empty_and_tiny_inputs() {
     assert!(s.summarize("", None, Budget::Sentences(3)).is_empty());
     assert_eq!(s.summarize("نعم.", None, Budget::Sentences(3)).len(), 1);
 }
+
+#[test]
+fn conjunction_waw_stripped_but_root_waw_kept() {
+    assert_eq!(rs_ar_sum::terms("والصيام"), rs_ar_sum::terms("الصيام"));
+    assert_eq!(rs_ar_sum::terms("واجب"), rs_ar_sum::terms("الواجب"));
+}

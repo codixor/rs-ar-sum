@@ -1,6 +1,6 @@
 # Study notes
 
-This crate was written from scratch. Before writing it we studied the sources below; for each, this note says what we took, what we did differently, and why.
+This crate was written from scratch. Arabic and English came first (v0.1), then French, Persian and Urdu (v0.2). Before writing it we studied the sources below; for each, this note says what we took, what we did differently, and why.
 
 ## 1. arabic-normalize (Abdeldjalil Chougui, MIT)
 
@@ -65,8 +65,23 @@ No code was copied. The comparison only shaped our design.
 - `BounharAbdelaziz/Arabic-Synthetic-Summarization-Dataset-Filtered` is synthetic and abstractive. We reviewed it and did not use it.
 - RaghadAlshaikh/Automatic-Arabic-Text-Summarizer has **no licence**, so it was not ported. This crate is an independent implementation.
 
-## 6. Next steps
+## 6. More languages (v0.2)
 
-1. Add an `eval` example that computes ROUGE-1/2/L on EASC.
-2. Add French, then Urdu and Persian.
+- **French.** Snowball French from rust-stemmers, stopwords-iso fr, and French abbreviations (Mme., cf., env.) in the splitter.
+  «prières» and «prière» both stem to `prier`.
+- **Persian.** There is no Snowball stemmer, so we use a light one in the spirit of Light10:
+  - the verb prefixes می/نمی are removed;
+  - one suffix is removed from ترین, های, ها, تر, and ان/ات (the last two only when 4 letters remain, so «انسان» stays whole).
+
+  Persian joins word parts with a zero-width non-joiner (کتاب‌ها), which we treat as a word break. ی/ک are already unified with Arabic.
+- **Urdu.** Light stemmer for the oblique and plural forms وں, یوں, یں and ات. `۔` ends a sentence. Urdu-only letters (ٹ ڈ ڑ ں ھ ہ ے) identify the language.
+- **One language per script.** Each document gets one Arabic-script language and one Latin-script language, detected automatically or forced with `Summarizer::lang`.
+  Words are routed by script, so a Persian text quoting Arabic is handled with Persian rules (a known limitation).
+- **Arabic change.** و is now stripped only when at least 4 letters remain (Light10 uses 3). Words such as «واجب», whose root begins with و, now stay whole. Found through a Persian test, where «واجب» lost its و.
+- Possible later improvements: a stronger Persian stemmer (for example, a port of the PerStem rules, if the licence allows) and an Urdu lemma list.
+
+## 7. Next steps
+
+1. Add an `eval` example that computes ROUGE-1/2/L on EASC (Arabic) and on French/Urdu/Persian test sets that we are allowed to use.
+2. Add Spanish, German and Turkish (Snowball + stopwords-iso, no new code).
 3. Measure each step's contribution: the prefix stripping, MMR and the lead bonus.

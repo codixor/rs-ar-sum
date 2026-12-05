@@ -1,10 +1,13 @@
-//! Extractive summarisation by sentence ranking, Arabic first, then English.
+//! Extractive summarisation by sentence ranking for Arabic, English, French, Persian and Urdu.
 //!
 //! The summary is always made of whole sentences copied from the input, so nothing is rewritten.
 //! Text is split into sentences, each sentence becomes a TF-IDF vector over normalised, stopword-free,
 //! stemmed terms, sentences are scored (centroid TF-IDF or TextRank, optionally blended with similarity
 //! to a query), and the summary is picked with Maximal Marginal Relevance so near-duplicates are skipped.
 //! Selected sentences come back in document order with their byte ranges in the original text.
+//!
+//! Languages are detected per document: one for Arabic-script words (Arabic, Persian, Urdu) and one
+//! for Latin-script words (English, French). Set [`Summarizer::lang`] to force one.
 //!
 //! ```
 //! use rs_ar_sum::{Budget, Summarizer};
@@ -17,12 +20,13 @@
 //! ```
 
 mod lang;
+mod light;
 mod normalize;
 mod rank;
 mod split;
 mod stop;
 
-pub use lang::{Lang, detect};
+pub use lang::{Lang, detect, detect_arabic_script, detect_latin};
 pub use normalize::{fold, normalize};
 pub use rank::{Budget, Method, Ranked, Summarizer, terms};
 pub use split::{Span, sentences};
