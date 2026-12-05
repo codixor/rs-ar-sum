@@ -9,7 +9,7 @@ lock=$(sha256sum fuzz/Cargo.lock)
 for name in spans ranking; do
   # libFuzzer writes discoveries to the first corpus. Tracked seeds stay immutable.
   mkdir -p "fuzz/corpus/$name"
-  cargo +nightly fuzz run --dev --sanitizer address "$name" "fuzz/corpus/$name" "fuzz/seeds/$name" -- \
+  cargo "+${NIGHTLY:-nightly}" fuzz run --dev --sanitizer address "$name" "fuzz/corpus/$name" "fuzz/seeds/$name" -- \
     -max_total_time="$seconds" -max_len=2048 -timeout=20 -rss_limit_mb=384 \
     -print_final_stats=1 -verbosity=0
 done

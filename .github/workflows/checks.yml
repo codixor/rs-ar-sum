@@ -1,0 +1,70 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    name: Rust 1.100 quality, security and fuzz
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      NIGHTLY: nightly-2026-11-13
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test release restrictions without publishing
+        run: |
+          bash scripts/test-release-tag.sh
+          python3 -B scripts/test_registry.py
+      - run: rustup toolchain install "$NIGHTLY" --profile minimal
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c
+        with:
+          tool: cargo-deny@0.22.1,cargo-audit@0.23.0,cargo-fuzz@0.13.2,cargo-machete@0.10.1
+      - name: Run the same checks as a local release
+        run: bash scripts/security.sh
+      - run: cargo machete
+      - name: Ensure checks did not rewrite tracked files
+        run: git diff --exit-code HEAD
+
+  native:
+    name: Tests on ${{ matrix.os }} with Rust ${{ matrix.rust }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, rust: '1.85.0' }
+          - { os: windows-latest, rust: '1.100.0' }
+          - { os: macos-latest, rust: '1.100.0' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install ${{ matrix.rust }} --profile minimal
+      - run: cargo test --locked --all-features
+      - run: cargo test --locked --examples
+
+  portable:
+    name: Android, iOS and WebAssembly compile checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          for target in aarch64-linux-android aarch64-apple-ios wasm32-unknown-unknown; do
+            rustup target add "$target"
+            cargo check --locked --lib --all-features --target "$target"
+          done

@@ -114,6 +114,21 @@ Run `cargo run --locked --example evaluate -- tests/coverage.tsv` for the biling
 
 See the [language review and context tests](STUDY.md#13-language-review-and-automatic-context) and [Arabic and English reference results](STUDY.md#14-human-reference-comparison). French, Persian and Urdu have regression tests only. An explicit language helps with short or mixed text.
 
+## CI and releases
+
+Pushes to `main` and pull requests run read-only checks. Linux runs the security
+script with a pinned nightly for fuzzing and checks for unused dependencies.
+The matrix also tests Rust 1.85 on Linux and Rust 1.100 on Windows and macOS.
+Android, iOS and WebAssembly get library compile checks.
+
+To release, merge the Cargo version change into `main`, then push the matching
+tag, for example `v0.3.0` for version `0.3.0`. The release workflow requires
+the tagged commit to be on `main` and repeats the full checks before using
+`CARGO_REGISTRY_TOKEN` from the tag-only `cratesio` environment.
+It verifies the published commit and checksums against crates.io and the Cargo
+index, then attaches that same archive to the GitHub release. If a run stops
+after publication, rerun it on the original tag. A conflicting upload fails.
+
 ## Languages
 
 | Language | Status |

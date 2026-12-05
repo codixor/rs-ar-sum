@@ -9,7 +9,7 @@ case "$CARGO_TARGET_DIR" in /*) ;; *) export CARGO_TARGET_DIR="$PWD/$CARGO_TARGE
 rustc -Vv
 cargo deny --version
 cargo audit --version
-cargo +nightly fuzz --version
+cargo "+${NIGHTLY:-nightly}" fuzz --version
 cargo fmt --all -- --check
 cargo fmt --manifest-path fuzz/Cargo.toml --all -- --check
 cargo check --locked --all-targets --all-features
