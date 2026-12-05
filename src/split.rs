@@ -113,11 +113,23 @@ fn period_breaks(text: &str, chars: &[(usize, char)], i: usize) -> bool {
     }) {
         return false;
     }
-    // the word just before the period
-    let word = text[..chars[i].0]
-        .rsplit(|c: char| c.is_whitespace() || c == '(')
-        .next()
-        .unwrap_or_default();
+    // Without a separator, repeated periods followed by closing quotes used
+    // to rescan and lowercase the entire growing prefix. A longer word cannot
+    // match an initial or abbreviation. Each scalar contributes at least one
+    // byte after lowercasing, so this bound also preserves Unicode initials.
+    let max_chars = ABBREV.iter().map(|s| s.len()).max().unwrap_or(1);
+    let mut start = i;
+    while start > 0 {
+        let c = chars[start - 1].1;
+        if c.is_whitespace() || c == '(' {
+            break;
+        }
+        if i - start >= max_chars {
+            return true;
+        }
+        start -= 1;
+    }
+    let word = &text[chars[start].0..chars[i].0];
     let mut wc = word.chars();
     if let (Some(first), None) = (wc.next(), wc.next()) {
         if first.is_uppercase() {
