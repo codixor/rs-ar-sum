@@ -51,6 +51,7 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
           test -n "$CARGO_REGISTRY_TOKEN"
+          bash scripts/release-tag.sh
           cargo publish --locked --registry crates-io
       - name: Verify registry, Cargo index, checksum and source commit
         run: python3 scripts/registry.py verify
