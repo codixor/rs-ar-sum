@@ -2,10 +2,20 @@
 use crate::{Budget, RankError, Ranked, Span, Summarizer};
 
 /// A ranked navigation aid borrowing the complete, unmodified input.
-#[derive(Debug, Clone)]
+/// Debug output includes counts only. Treat [Self::source] as potentially sensitive.
+#[derive(Clone)]
 pub struct Evidence<'a> {
     source: &'a str,
     selected: Vec<Ranked>,
+}
+
+impl std::fmt::Debug for Evidence<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Evidence")
+            .field("source_bytes", &self.source.len())
+            .field("selected_count", &self.selected.len())
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

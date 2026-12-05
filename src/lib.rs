@@ -39,4 +39,4 @@ pub use evidence::{ContextError, Evidence};
 pub use lang::{Lang, detect, detect_arabic_script, detect_latin};
 pub use normalize::{fold, normalize};
 pub use rank::{Budget, Method, RankError, Ranked, SentenceScore, Summarizer};
-pub use split::{Span, sentences};
+pub use split::{Span, sentence_spans, sentences};

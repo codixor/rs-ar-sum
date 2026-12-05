@@ -7,12 +7,12 @@
 /// Meaning-changing letter folds (ة ى ؤ ئ) are left to [`fold`], applied after stemming.
 pub fn normalize(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if let Some(n) = light(c) {
-            out.extend(n.to_lowercase());
-        }
-    }
+    out.extend(normalized_chars(text));
     out
+}
+
+pub(crate) fn normalized_chars(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars().filter_map(light).flat_map(char::to_lowercase)
 }
 
 fn light(c: char) -> Option<char> {

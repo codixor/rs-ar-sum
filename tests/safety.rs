@@ -2,6 +2,69 @@ use rs_ar_sum::{Budget, ContextError, Method, RankError, Span, Summarizer, sente
 const ONE: Budget = Budget::Sentences(1);
 
 #[test]
+fn streaming_offsets_preserve_closers_verse_numbers_and_the_final_tail() {
+    let text = "  !!!\n\u{2003}Mme. É. lit 3.14…»]\r\n آية۝1٢۳”  اردو۔  آخر؟!  End  ";
+    let expected = ["Mme. É. lit 3.14…»]", "آية۝1٢۳”", "اردو۔", "آخر؟!", "End"];
+    let mut stream = rs_ar_sum::sentence_spans(text);
+    let mut ranges = Vec::new();
+    for sentence in expected {
+        let span = stream.next().unwrap();
+        assert_eq!(span.start, text.find(sentence).unwrap());
+        assert_eq!(span.get(text), Some(sentence));
+        ranges.push(span);
+    }
+    assert_eq!(stream.next(), None);
+    assert_eq!(stream.next(), None);
+    assert_eq!(sentences(text), ranges);
+    assert_eq!(rs_ar_sum::sentence_spans("!?\n  ").next(), None);
+}
+
+#[test]
+fn sentence_cutoff_precedes_analysis_of_the_tail() {
+    let s = Summarizer::default();
+    let mut text = "a!".repeat(50_000);
+    assert_eq!(s.try_score(&text, None).unwrap().0.len(), 50_000);
+    text.push_str("b!");
+    text.push_str(&"z".repeat(4097));
+    assert_eq!(
+        s.try_score(&text, None),
+        Err(RankError::LimitExceeded("sentences"))
+    );
+}
+
+#[test]
+fn word_limits_count_normalized_utf8_and_joiners() {
+    let s = Summarizer::default();
+    let word = "بَ".repeat(2048);
+    assert!(s.try_score(&format!("{word}\u{200c}{word}"), None).is_ok());
+    assert_eq!(
+        s.try_score(&format!("{word}\u{200d}x"), None),
+        Err(RankError::LimitExceeded("word bytes"))
+    );
+    // Lowercase İ expands to i and a combining mark, which separates words.
+    assert!(s.try_score(&"İ".repeat(2100), None).is_ok());
+    assert_eq!(
+        s.try_score(&"x ".repeat(300_001), None),
+        Err(RankError::LimitExceeded("input words"))
+    );
+}
+
+#[test]
+fn debug_omits_private_text_even_inside_wrappers() {
+    let source = "ConfidentialToken visitors bring السرالخاص today.";
+    let evidence = Summarizer::default().evidence(source, None, ONE).unwrap();
+    let window = evidence.automatic_context(256).unwrap().unwrap();
+    assert_eq!(evidence.source(), source);
+    assert_eq!(window.text, source);
+    let objects = (Some(&evidence), Ok::<_, ContextError>(&window));
+    for output in [format!("{objects:?}"), format!("{objects:#?}")] {
+        assert!(output.contains("source_bytes") && output.contains("link_count"));
+        assert!(!output.contains("ConfidentialToken"));
+        assert!(!output.contains("السرالخاص"));
+    }
+}
+
+#[test]
 fn adjacent_quoted_endings_keep_exact_offsets_and_hit_the_sentence_limit() {
     let unit = "ن.”";
     let text = unit.repeat(4096);

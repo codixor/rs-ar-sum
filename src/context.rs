@@ -24,11 +24,21 @@ pub struct ContextLink {
 }
 
 /// One contiguous source slice. Gaps between selected passages are retained.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Debug output omits the excerpt. Reading the text directly still returns the original.
+#[derive(Clone, PartialEq, Eq)]
 pub struct ContextWindow<'a> {
     pub span: Span,
     pub text: &'a str,
     pub links: Vec<ContextLink>,
+}
+
+impl std::fmt::Debug for ContextWindow<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ContextWindow")
+            .field("span", &self.span)
+            .field("link_count", &self.links.len())
+            .finish_non_exhaustive()
+    }
 }
 
 fn has(words: &[&str], cues: &[&str]) -> bool {

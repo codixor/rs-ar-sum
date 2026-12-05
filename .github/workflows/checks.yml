@@ -54,6 +54,9 @@ jobs:
       - run: rustup toolchain install ${{ matrix.rust }} --profile minimal
       - run: cargo test --locked --all-features
       - run: cargo test --locked --examples
+      - name: Check atomic dictionary replacement on native filesystems
+        if: matrix.rust == '1.100.0'
+        run: cargo test --locked --manifest-path tools/stopwords/Cargo.toml
 
   portable:
     name: Android, iOS and WebAssembly compile checks

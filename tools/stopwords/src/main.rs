@@ -1,5 +1,6 @@
 //! Offline generator. Only the checked binary is linked into rs-ar-sum.
 mod bench;
+mod files;
 #[path = "../../../src/normalize.rs"]
 mod normalize;
 #[path = "../../../src/stop_pack.rs"]
@@ -7,15 +8,17 @@ mod stop_pack;
 
 use normalize::{fold, normalize};
 use rayon::prelude::*;
-use rs_mmap::ReadOnlyMmap;
 use std::{
     collections::{BTreeSet, HashSet},
-    env, fs,
+    env,
     path::Path,
 };
 use stop_pack::{MAGIC, Words};
 
 const LANGS: [&str; 5] = ["ar", "en", "fa", "fr", "ur"];
+const MAX_TSV: usize = 1024 * 1024;
+// Each SW01 block has an eight-byte header and a u16 compressed length.
+const MAX_PACK: usize = MAGIC.len() + LANGS.len() * (8 + u16::MAX as usize);
 type Rows<'a> = [Vec<&'a str>; 5];
 
 fn parse(tsv: &str) -> Result<Rows<'_>, String> {
@@ -41,16 +44,30 @@ fn parse(tsv: &str) -> Result<Rows<'_>, String> {
 
 fn block(code: &str, rows: &[&str]) -> Result<Vec<u8>, String> {
     let mut keys = BTreeSet::new();
+    let mut size = 0;
+    let mut insert = |key: String| -> Result<(), String> {
+        if key.len() > u8::MAX as usize {
+            return Err(format!("{code} word exceeds 255 bytes"));
+        }
+        let encoded = 1 + key.len();
+        if keys.insert(key) {
+            size += encoded;
+            if size > u16::MAX as usize {
+                return Err(format!("{code} exceeds SW01 block limits"));
+            }
+        }
+        Ok(())
+    };
     for row in rows {
         for word in normalize(row).split_whitespace() {
-            keys.insert(word.to_owned());
+            insert(word.to_owned())?;
             // On Arabic text, folding here would discard the name علي with على.
             if code != "ar" {
-                keys.insert(fold(word));
+                insert(fold(word))?;
             }
         }
     }
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(size);
     for key in &keys {
         bytes.push(u8::try_from(key.len()).map_err(|_| format!("{code} word exceeds 255 bytes"))?);
         bytes.extend_from_slice(key.as_bytes());
@@ -129,16 +146,16 @@ fn verify(pack: &[u8], rows: &Rows<'_>) -> Result<(), String> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/stopwords");
-    let source = ReadOnlyMmap::open(dir.join("stopwords.tsv"))?;
+    let source = files::snapshot(&dir.join("stopwords.tsv"), MAX_TSV)?;
     let rows = parse(std::str::from_utf8(source.as_slice())?)?;
     let path = dir.join("stopwords.bin");
     let pack = build(&rows)?;
     verify(&pack, &rows)?;
     println!("SW01 total: {} bytes", pack.len());
     match env::args().nth(1).as_deref() {
-        Some("build") => fs::write(path, pack)?,
+        Some("build") => files::replace(&path, &pack)?,
         Some(mode @ ("check" | "bench")) => {
-            let saved = ReadOnlyMmap::open(path)?;
+            let saved = files::snapshot(&path, MAX_PACK)?;
             if saved.as_slice() != pack {
                 return Err("stale stopwords.bin, run the builder with build".into());
             }
@@ -180,6 +197,13 @@ mod tests {
             assert!(parse(bad).is_err());
         }
         assert!(block("en", &[&"x".repeat(256)]).is_err());
+        let many = (0..12_000).map(|i| format!("word{i}")).collect::<Vec<_>>();
+        let rows: Vec<_> = many.iter().map(String::as_str).collect();
+        assert!(
+            block("en", &rows)
+                .unwrap_err()
+                .contains("SW01 block limits")
+        );
         let rows = parse(SAMPLE).unwrap();
         let pack = build(&rows).unwrap();
         for end in 0..pack.len() {
