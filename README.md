@@ -74,7 +74,8 @@ assert_eq!(evidence.context(&required, 100).unwrap(), text);
 
 | Function | What it does |
 |---|---|
-| `sentences` | splits text into sentences |
+| `sentence_spans` | iterates over original byte ranges with bounded scratch space. Use `.take(n)` for a prefix |
+| `sentences` | collects all sentence ranges into a vector |
 | `normalize` | normalises the text |
 | `fold` | applies the letter folds |
 | `terms` | returns the content terms the ranker sees |
@@ -102,6 +103,8 @@ assert_eq!(evidence.context(&required, 100).unwrap(), text);
 - Zero budgets return nothing. Ratios must be in 0..=1. Character budgets count Unicode scalar values in the selected spans, excluding separators. Oversize candidates are skipped even for the first choice.
 - Use checked methods for untrusted text. The original convenience methods return empty results on errors. Query weight, MMR lambda and damping must be in 0..=1. Lead bonus must be finite and nonnegative. TextRank accepts 1–100 iterations.
 - Ranking limits are 4 MiB of document text, 8 KiB of active query, 4,096 bytes per normalized document word, 300,000 input words, 50,000 sentences, 200,000 primary terms and 10 million candidate visits during selection. Set tighter application limits on constrained devices. Standalone tokenization helpers do not enforce ranking limits.
+- Ranking stops on the first excess sentence before counting normalized words. If several limits are exceeded, the sentence error can therefore appear first. The iterator borrows the input. Ranking still needs space for accepted spans and analysis. Bound request sizes and concurrency when processing untrusted documents.
+- Debug formatting for `Evidence` and `ContextWindow` omits document and excerpt text. Counts and offsets remain visible. Treat the original source, explicit excerpts and extracted terms as sensitive when logging.
 
 ## Embedded stopwords
 
@@ -130,6 +133,13 @@ the original set algorithm and rejects stale binary data. The published crate
 ships the pack and license. The builder, TSV, Rayon and rs-mmap remain in the
 source repository, keeping the library compatible with Rust 1.85.
 
+The offline builder accepts regular TSV files up to 1 MiB and checks each
+language against the SW01 size limits as keys are added. It verifies the new
+pack in memory, writes and syncs a temporary file beside the destination,
+then renames it over the old pack. Use a trusted checkout with one writer.
+An abrupt process exit can leave an unused temporary file. The rename protects
+readers from partial writes. Power-loss durability depends on the filesystem.
+
 The pack is **20,525 bytes**, 29.4% smaller than the five original text files.
 See the [measurements](STUDY.md#15-embedded-stopword-dictionary) for lookup
 timings, decoded memory and the effect on a linked executable.
@@ -151,6 +161,13 @@ Pushes to `main` and pull requests run read-only checks. Linux runs the security
 script with a pinned nightly for fuzzing and checks for unused dependencies.
 The matrix also tests Rust 1.85 on Linux and Rust 1.100 on Windows and macOS.
 Android, iOS and WebAssembly get library compile checks.
+
+Before granting write access, require a pull request and all five Checks jobs
+on `main`, block force pushes and deletion, and restrict creation, movement
+and deletion of `v*` tags to release administrators. Keep the `cratesio`
+environment limited to version tags. Review changes to workflows and release
+scripts as carefully as changes to publishing credentials. Repository rules
+and environment permissions are configured separately in GitHub.
 
 To release, merge the Cargo version change into `main`, then push the matching
 tag, for example `v0.3.0` for version `0.3.0`. The release workflow requires

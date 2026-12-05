@@ -1,7 +1,7 @@
 //! Bounded extractive ranking. All publicly returned spans refer to the original document.
 use crate::analyze::{Analysis, Analyzer};
 use crate::graph::{self, Vector};
-use crate::{Lang, Span, sentences};
+use crate::{Lang, Span, sentence_spans};
 use std::collections::{BTreeMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -217,21 +217,27 @@ impl Summarizer {
         let query = query.filter(|_| self.query_weight > 0.0);
         limit("document bytes", text.len(), 4 * 1024 * 1024)?;
         limit("query bytes", query.map_or(0, str::len), 8192)?;
-        // Reject pathological single lines before allocating per-token analysis
-        // or sending an unbounded word to a language stemmer.
-        let normalized = crate::normalize(text);
-        let mut words = 0;
-        for word in normalized
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-        {
-            limit("word bytes", word.len(), 4096)?;
-            words += 1;
-            limit("input words", words, 300_000)?;
+        // Stop at the first excess sentence, before language detection or token analysis.
+        let mut spans = Vec::new();
+        for span in sentence_spans(text) {
+            limit("sentences", spans.len() + 1, 50_000)?;
+            spans.push(span);
         }
-        drop(normalized);
-        let spans = sentences(text);
-        limit("sentences", spans.len(), 50_000)?;
+        // Count normalized UTF-8 bytes without making a second copy of the document.
+        let mut words = 0;
+        let mut bytes = 0;
+        for c in crate::normalize::normalized_chars(text) {
+            if c.is_alphanumeric() {
+                if bytes == 0 {
+                    words += 1;
+                    limit("input words", words, 300_000)?;
+                }
+                bytes += c.len_utf8();
+                limit("word bytes", bytes, 4096)?;
+            } else {
+                bytes = 0;
+            }
+        }
         let an = Analyzer::new(text, self.lang);
         let q = query.map(|s| an.analyze(s));
         let mut docs = Vec::with_capacity(spans.len());

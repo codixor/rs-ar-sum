@@ -33,45 +33,63 @@ const ABBREV: &[&str] = &[
 /// French abbreviation (`Dr.`) or after a single capital initial (`J. Smith`). Closing quotes and brackets stay
 /// with their sentence. Pieces without any letter or digit are dropped.
 pub fn sentences(text: &str) -> Vec<Span> {
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let mut out = Vec::new();
-    let (mut start, mut i) = (0usize, 0usize);
-    while i < chars.len() {
-        let c = chars[i].1;
-        let brk = match c {
-            '\n' => !soft_wrap(text, chars[i].0),
-            '!' | '?' | '؟' | '۔' | '…' | '۝' => true,
-            '.' => period_breaks(text, &chars, i),
-            _ => false,
-        };
-        if !brk {
-            i += 1;
-            continue;
-        }
-        let mut j = i + 1;
-        // U+06DD encloses the following verse number. Keep its digits in this span.
-        if c == '۝' {
-            while j < chars.len() && matches!(chars[j].1, '0'..='9' | '٠'..='٩' | '۰'..='۹') {
-                j += 1;
+    sentence_spans(text).collect()
+}
+
+/// Yield the same byte ranges as [sentences] with bounded scratch space.
+/// Stop early to avoid collecting or splitting the rest of a document.
+///
+///     use rs_ar_sum::sentence_spans;
+///     let text = "First! التالي؟";
+///     assert_eq!(sentence_spans(text).next().unwrap().text(text), "First!");
+pub fn sentence_spans(text: &str) -> impl Iterator<Item = Span> + '_ {
+    let mut chars = text.char_indices().peekable();
+    let mut start = 0;
+    std::iter::from_fn(move || {
+        while start < text.len() {
+            while let Some((at, c)) = chars.next() {
+                let boundary = match c {
+                    '\n' => !soft_wrap(text, at),
+                    '!' | '?' | '؟' | '۔' | '…' | '۝' => true,
+                    '.' => period_breaks(text, at, chars.peek().map(|&(_, c)| c)),
+                    _ => false,
+                };
+                if !boundary {
+                    continue;
+                }
+                // U+06DD encloses the following verse number.
+                if c == '۝' {
+                    while chars
+                        .next_if(|&(_, d)| matches!(d, '0'..='9' | '٠'..='٩' | '۰'..='۹'))
+                        .is_some()
+                    {}
+                }
+                if c != '\n' {
+                    while chars.next_if(|&(_, d)| is_closer(d)).is_some() {}
+                }
+                break;
+            }
+            let end = chars.peek().map_or(text.len(), |&(at, _)| at);
+            let tail = text[start..end].trim_start();
+            start = end;
+            let offset = end - tail.len();
+            let trimmed = tail.trim_end();
+            if trimmed.chars().any(char::is_alphanumeric) {
+                return Some(Span {
+                    start: offset,
+                    end: offset + trimmed.len(),
+                });
             }
         }
-        if c != '\n' {
-            while j < chars.len()
-                && matches!(
-                    chars[j].1,
-                    '!' | '?' | '؟' | '.' | '…' | '"' | '\'' | ')' | ']' | '}' | '»' | '”' | '’'
-                )
-            {
-                j += 1;
-            }
-        }
-        let end = chars.get(j).map_or(text.len(), |&(b, _)| b);
-        push(&mut out, text, start, end);
-        start = end;
-        i = j;
-    }
-    push(&mut out, text, start, text.len());
-    out
+        None
+    })
+}
+
+fn is_closer(c: char) -> bool {
+    matches!(
+        c,
+        '!' | '?' | '؟' | '.' | '…' | '"' | '\'' | ')' | ']' | '}' | '»' | '”' | '’'
+    )
 }
 
 fn soft_wrap(text: &str, at: usize) -> bool {
@@ -102,12 +120,8 @@ fn soft_wrap(text: &str, at: usize) -> bool {
             .any(|c| c.is_lowercase() || crate::lang::is_arabic(c))
 }
 
-fn period_breaks(text: &str, chars: &[(usize, char)], i: usize) -> bool {
-    let prev = i.checked_sub(1).map(|p| chars[p].1);
-    let next = chars.get(i + 1).map(|&(_, c)| c);
-    if prev.is_some_and(|c| c.is_ascii_digit()) && next.is_some_and(|c| c.is_ascii_digit()) {
-        return false;
-    }
+fn period_breaks(text: &str, at: usize, next: Option<char>) -> bool {
+    // This also covers decimal points followed by a digit.
     if next.is_some_and(|c| {
         !c.is_whitespace() && !matches!(c, '"' | '\'' | ')' | ']' | '»' | '”' | '’' | '.')
     }) {
@@ -118,18 +132,17 @@ fn period_breaks(text: &str, chars: &[(usize, char)], i: usize) -> bool {
     // match an initial or abbreviation. Each scalar contributes at least one
     // byte after lowercasing, so this bound also preserves Unicode initials.
     let max_chars = ABBREV.iter().map(|s| s.len()).max().unwrap_or(1);
-    let mut start = i;
-    while start > 0 {
-        let c = chars[start - 1].1;
+    let mut start = at;
+    for (count, (pos, c)) in text[..at].char_indices().rev().enumerate() {
         if c.is_whitespace() || c == '(' {
             break;
         }
-        if i - start >= max_chars {
+        if count >= max_chars {
             return true;
         }
-        start -= 1;
+        start = pos;
     }
-    let word = &text[chars[start].0..chars[i].0];
+    let word = &text[start..at];
     let mut wc = word.chars();
     if let (Some(first), None) = (wc.next(), wc.next()) {
         if first.is_uppercase() {
@@ -137,16 +150,4 @@ fn period_breaks(text: &str, chars: &[(usize, char)], i: usize) -> bool {
         }
     }
     !ABBREV.contains(&word.to_lowercase().as_str())
-}
-
-fn push(out: &mut Vec<Span>, text: &str, start: usize, end: usize) {
-    let piece = &text[start..end];
-    let lead = piece.len() - piece.trim_start().len();
-    let trimmed = piece.trim();
-    if trimmed.chars().any(char::is_alphanumeric) {
-        out.push(Span {
-            start: start + lead,
-            end: start + lead + trimmed.len(),
-        });
-    }
 }
