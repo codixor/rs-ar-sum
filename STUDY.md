@@ -1,8 +1,8 @@
 # Arabic and English summarization, scoring and meaning preservation
 
-**Main result.** Both rankers found the expected focus in 36 development cases, including abstentions. Ten answerable cases still needed more than the top sentence. The first three sentences beat both rankers on the small Arabic reference split. Keep full source access for any task where an omitted qualification would change a decision.
+**Main result.** Automatic expansion recovered the exact annotated sentence sets for 32/32 answerable development cases with either ranker, up from 22/32 for the top sentence alone. Both methods abstained on the four unsupported queries. Keep full source access whenever an omitted qualification could change a decision.
 
-Sections 1–6 record the original design and its revisions. Sections 7–12 describe the current contracts, evidence, measurements and remaining work.
+Sections 1–6 record the original design. Sections 7–10 describe the contracts and scoring. Section 11 preserves the earlier measurements. Section 12 gives the research agenda. See [section 13](#13-language-review-and-automatic-context) for the language review and [section 14](#14-human-reference-comparison) for the latest reference scores.
 
 This crate was written from scratch. Arabic and English came first (v0.1), then French, Persian and Urdu (v0.2). Before writing it we studied the sources below; for each, this note says what we took, what we did differently, and why.
 
@@ -84,11 +84,12 @@ No code was copied. The comparison only shaped our design.
 
 A faithful extract must avoid unsupported implications and retain all qualifications needed for the task. A verbatim span guarantees only that the quoted bytes occur in the source. Consider “Visitors may enter. Except on Fridays.” A one-sentence answer can reproduce the permission exactly and still mislead a Friday visitor.
 
-The product has three distinct contracts.
+Choose the operation according to how much context the reader needs.
 
 | Caller need | Operation | Guarantee and limit |
 |---|---|---|
 | Navigate a long document | `try_summarize`, `explain` | Ordered source offsets and lexical ranking. Other passages can change the interpretation |
+| Find likely nearby qualifications | `evidence(...).automatic_context(max_chars)` | One continuous excerpt with reasons for expansion. Local cues can miss dependencies or add irrelevant material |
 | Preserve known qualifications | `evidence(...).context(required, max_chars)` | One continuous slice covering every selected sentence, every caller-marked range and all intervening bytes. Errors on invalid ranges or insufficient space. Completeness depends on the reviewer |
 | Preserve the entire supplied text | `evidence.source()`, or `context(&[], max_chars)` | Byte-for-byte original including whitespace. The budgeted call refuses insufficient space. Keep the original file and revision when storing a reference |
 
@@ -143,11 +144,13 @@ The table is a test backlog. Automated coverage is narrower. [Focused fixtures](
 3. Construct sparse features for stems (weight 1), surface forms (1.1) and cue/term pairs (2). These are provisional weights. Multiply by `(1 + ln(tf)) × (1 + ln((1+n)/(1+df)))`, then L2-normalize each row. Query-only terms affect query length and leave document frequency unchanged. Surface matches retain evidence when stems collide.
 4. Generic relevance uses cosine against the normalized sum of rows, or peak-normalized TextRank. For normalized sparse rows X, the weighted adjacency product is `X(Xᵀp) − diag(XXᵀ)p`. Accumulate feature totals, subtract the row contribution and redistribute dangling probability uniformly. Each iteration traverses sparse entries and a vocabulary scratch vector. No n² adjacency allocation or edge pruning is needed. A dense independent test checks numerical equivalence including empty and isolated rows.
 5. Positive-weight queries require topical overlap, observed numeric literals and explicit cue anchors with compatible negation. This is lexical eligibility. Missing matches give an empty selection. A general positive query can still retrieve a negative statement, and literal numbers alone cannot resolve units. Inspect surrounding context. Use `None` for generic summaries.
-6. With effective query weight w, relevance is `(1−w)×base + w×query_cosine + (1−w)×lead_bonus/(1+index)` for eligible nonempty rows. No active query means w=0. Defaults are w=0.6 and lead_bonus=0.05. Empty-term rows have no lead. The explanation API exposes components. A high score cannot certify factual correctness.
+6. With active query weight w, relevance is `(1−w)×base + w×query_cosine + (1−w)×lead_bonus/(1+i)` for eligible nonempty rows, starting at i=0. Generic ranking uses `structure × (base + 12 × lead_bonus/(1+0.65i))`. Structure is `0.55 + 0.45 × min(term_count/14,1)`, multiplied by 0.18 for uppercase headings or the English citation formula “may be cited as”. Defaults are w=0.6 and lead_bonus=0.05. Empty-term rows have no lead. The explanation API exposes components. A high score cannot certify factual correctness.
 7. Remove exact repeats, filter candidates by remaining budget and cache maximum redundancy against selected rows. MMR chooses the largest `λ×relevance − (1−λ)×redundancy`, breaking ties by earliest index. Default λ=0.7. At most O(kn) candidate scans for k selections. Return selected spans in source order. A slow test recomputes every pair to check the cache.
 8. Checked ranking enforces the [document, iteration and selection limits](README.md#behavior-changes-and-limits). These guardrails do not replace application memory limits. No large stress workload was needed to test the graph identity.
 
-## 11. Measurements on 5 December 2026
+## 11. Historical measurements on 5 December 2026
+
+“Current” throughout this section refers to [the earlier PR revision](https://github.com/codixor/rs-ar-sum/tree/1fafc6cb616b75b0fe75cfff594a4e21db1607e3). Section 14 compares against that revision.
 
 ### Focused development cases
 
@@ -158,7 +161,7 @@ Each query has one expected evidence index or an explicit abstention. Both metho
 | Arabic | 2/18 | 18/18 | 18/18 | 2/2 | 12/16 |
 | English | 3/18 | 18/18 | 18/18 | 2/2 | 10/16 |
 
-The ordering deliberately contains distractors. Lead accuracy here is unsuitable for predicting performance on ordinary text. Both rankers found the intended navigation point in every answerable fixture. **Ten of 32 answers still required additional context.** The context tests supply those annotations only after prediction. Automatic discovery of the missing spans remains unsolved.
+The ordering deliberately contains distractors. Lead accuracy here is unsuitable for predicting performance on ordinary text. Both rankers found the intended navigation point in every answerable fixture. **Ten of 32 answers still required additional context.** At that revision the context tests supplied annotations after prediction. Section 13 measures automatic expansion separately.
 
 ### Generic summaries against human references
 
@@ -210,3 +213,89 @@ The corpus reader expects one directory per document containing UTF-8 source.txt
 6. **Release criteria to test.** Require byte-exact original recovery, valid spans, hard budgets and no observed critical reversals in the frozen safety suite. Require every critical dependency for any excerpt labeled complete. Otherwise fall back to full source or review. Require a paired improvement over the stronger baseline at matched budget and no material regression on protected categories. Track p50/p95 latency, peak RSS and retained length separately. These are proposed gates. The present results do not establish them.
 
 A possible later semantic verifier can ask bilingual questions about each labeled claim and compare answers against the full source. Measure false reassurance on adversarial counterexamples first. Never replace the source, reviewer or abstention path with a model confidence score.
+
+## 13. Language review and automatic context
+
+The review covered the three languages added in f4c97d0. Severity reflects the impact on a reader using a short extract as an answer.
+
+| Severity | Finding | Change and remaining risk |
+|---|---|---|
+| High | French stop filtering could lose the negative in *ne viennent pas*. Persian could lose نیست or the negative prefix in نمی‌روند. A positive answer could match a negative request. | Check selected markers before stop filtering. Match joined and zero-width-separated Persian forms. Test negative requests against a positive sentence alone and both sentence orders. The marker must occur somewhere in the candidate. A different clause may contain it. |
+| Medium | Short Urdu text such as نہیں could be classified as Persian, selecting the wrong stop list and suffix rules. | Treat ں, ے and ۓ as strong Urdu evidence. Test the normalized pronoun یہ in an expanded passage. One language per script is still chosen for the document. A quotation can skew detection. Force the language when known. |
+| Medium | Conditions, obligations and exceptions may appear after the main predicate or in another sentence. | Protect selected French, Persian and Urdu markers at sentence level and look for nearby dependencies. The dictionaries are incomplete. For example, *pas* can be a noun. There is no general scope, translation or coreference model. |
+
+[Regression tests](tests/automatic.rs) cover all five languages. French, Persian and Urdu still need independent native-speaker annotations and human reference corpora. The Arabic and English measurements below cannot be extrapolated to them.
+
+### What changed in the ten incomplete answers
+
+The ranker still selects a single anchor at a one-sentence budget. Call `Evidence::automatic_context(max_chars)` for display. It starts at the first and last selected spans, keeps all bytes between them and repeatedly checks adjacent sentences on both outer edges. The rules inspect ordinary source words, punctuation and position. Links give offsets and the reason for each expansion. A blank line stops outward expansion. Multiple anchors can already span paragraphs. A missing anchor returns `Ok(None)`. A short budget returns the required scalar count without cutting a qualification off.
+
+| Language | Single anchor complete | Missing relationships recovered | Expanded exact sets | Correct abstentions |
+|---|---:|---|---:|---:|
+| Arabic | 12/16 | Exception, condition, correction, attribution | 16/16 | 2/2 |
+| English | 10/16 | Same four, plus uncertainty and definition | 16/16 | 2/2 |
+
+Both methods gave these counts. The [test](tests/meaning.rs) checks exact sentence identities by offset, so returning the whole document indiscriminately cannot pass when distractors are present. The 36 fixtures informed development. The production method sees neither expected indices nor hazard labels. Additional tests put unrelated sentences on both sides, chain links in both directions, preserve CRLF and refuse budgets one character too short.
+
+A correction several paragraphs later, an implicit antecedent or a table footnote can still be lost. A nearby “however” can start an unrelated topic. A link explains a rule firing. Only keeping the entire input guarantees retention of every supplied byte.
+
+## 14. Human reference comparison
+
+We compared [1fafc6c](https://github.com/codixor/rs-ar-sum/tree/1fafc6cb616b75b0fe75cfff594a4e21db1607e3) with this revision on arbi-pc under the same quota as section 11. These are **generic summaries**. No query, context expansion or reference length enters ranking. The context test above measures a different task.
+
+We joined likely prose line wraps, kept their original whitespace, favored early informative sentences and reduced scores for isolated headings and legislative citation boilerplate. A likely wrap needs a preceding line of at least 38 characters and five whitespace-separated words, with additional punctuation, layout and continuation checks. This can merge distinct lines. Recompute sentence indices after upgrading. Section 10 gives the weights.
+
+We tried position multipliers 12, 20, 32 and 48 on development data and chose 12. Development comprised the EASC training split (122 documents, 610 references) and BillSum training rows 0–31. Final three-sentence development RL was .43526/.43053 for Arabic and .24667/.24928 for English (centroid/TextRank). The earlier test slices were already known. We added EASC validation and BillSum test rows 16–31 for a separate comparison and froze ranking before reading their comparison results. No manual check for related topics or duplicate bills across splits was performed.
+
+### Three sentences
+
+A and B denote the original EASC test and BillSum test rows 0–15 from section 11. A+ denotes all 15 EASC validation documents (75 references). B+ denotes 16 more BillSum test rows (one reference each). Scores use the section 11 tokenization and document averaging. Columns show previous → revised results. W/T/L counts documents with higher, equal or lower RL at nine decimal places.
+
+| Sample | Ranker | Retained % | R1 | R2 | RL | W/T/L |
+|---|---|---|---|---|---|---|
+| A | Centroid | 24.25 → 33.17 | .414 → .492 | .323 → .420 | .36932 → .45588 | 9/2/5 |
+| A | TextRank | 24.52 → 37.43 | .400 → .497 | .312 → .421 | .35536 → .46461 | 13/1/2 |
+| A+ | Centroid | 30.10 → 36.00 | .455 → .486 | .384 → .415 | .41656 → .44763 | 9/0/6 |
+| A+ | TextRank | 30.51 → 38.64 | .416 → .509 | .337 → .437 | .36690 → .46932 | 12/2/1 |
+| B | Centroid | 1.65 → 8.07 | .199 → .405 | .081 → .177 | .13817 → .25790 | 14/0/2 |
+| B | TextRank | 1.71 → 9.01 | .191 → .399 | .076 → .157 | .13874 → .23815 | 15/0/1 |
+| B+ | Centroid | 2.04 → 10.84 | .216 → .445 | .106 → .219 | .15788 → .27584 | 14/0/2 |
+| B+ | TextRank | 2.06 → 11.20 | .222 → .440 | .105 → .217 | .16035 → .27543 | 14/0/2 |
+
+Revised lead-three RL is .44053, .41735, .10739 and .13313 for A, A+, B and B+ respectively. Both rankers beat it on each sample. Joining wrapped lines changes even the lead baseline. English summaries retain around five times as much text, so the three-sentence gains cannot be attributed solely to ranking.
+
+### Same maximum characters
+
+We also limited both versions to 600 Unicode scalars for Arabic or 1,200 for English. Each selector skips sentences that cannot fit. Joined separators are excluded. The resulting lengths can differ. Lead scans in document order under the same rule.
+
+| Sample | Ranker | Retained % | RL | W/T/L | 95% interval for paired RL change |
+|---|---|---|---|---|---|
+| A | Centroid | 30.49 → 30.08 | .39224 → .44091 | 10/0/6 | [.003, .100] |
+| A | TextRank | 30.34 → 30.53 | .36648 → .43666 | 12/2/2 | [.033, .109] |
+| A+ | Centroid | 33.78 → 33.45 | .41992 → .45548 | 7/3/5 | [−.011, .087] |
+| A+ | TextRank | 33.51 → 33.70 | .39631 → .44037 | 9/6/0 | [.020, .071] |
+| B | Centroid | 12.77 → 12.73 | .24262 → .27132 | 9/0/7 | [−.003, .060] |
+| B | TextRank | 12.75 → 12.67 | .23819 → .24182 | 6/0/10 | [−.018, .027] |
+| B+ | Centroid | 14.95 → 14.82 | .26201 → .27625 | 9/0/7 | [−.018, .050] |
+| B+ | TextRank | 14.90 → 14.85 | .25639 → .28947 | 9/0/7 | [.001, .070] |
+
+Mean R1, R2 and RL improved for both rankers in all eight sample/budget combinations. Four capped intervals include zero. On B, capped TextRank lost on ten bills despite a higher mean. Revised capped lead RL was .42340, .45425, .25960 and .26519 respectively. It still beat TextRank on A+ and B. Earlier capped lead was stronger on every sample (.44184, .45728, .26807 and .27635). These small convenience samples support further testing. Overlap cannot certify factual accuracy or omission-free compression.
+
+Intervals are exploratory paired document bootstraps with no multiplicity adjustment. Within each sample and method sort document IDs lexically, subtract old RL from new per document, reset Python `random.Random(20261205)`, take 10,000 `choices` samples of the same size with replacement and sort their means. Use zero-based entries 249 and 9749. Related documents may violate independence.
+
+### Reproduction
+
+Use section 11 for the original sources, rights, normalization and preparation. Additional SHA-256 values are for the downloaded files before conversion.
+
+- [EASC train](https://github.com/ArabicNLP-UK/EASC/blob/557de35469c915afad8c21ef52c86d6f72c33556/EASC_train.csv) `18c9c0697fc158214f746467852d2e77d316ca17ede674748f99bf8c228babf4`
+- [EASC validation](https://github.com/ArabicNLP-UK/EASC/blob/557de35469c915afad8c21ef52c86d6f72c33556/EASC_val.csv) `2458ae786702346dee4ee646c6ce240438dface68f1e492d6e1a2c41525386f3`
+- [BillSum train 0–31](https://datasets-server.huggingface.co/rows?dataset=FiscalNote%2Fbillsum&config=default&split=train&offset=0&length=32) `08665eba4b743ddf6ec5ba70809b75c519320778a86e5315851ad4e6399a7d68`
+- [BillSum test 16–31](https://datasets-server.huggingface.co/rows?dataset=FiscalNote%2Fbillsum&config=default&split=test&offset=16&length=16) `be6da1da8678db5ad078247fd5c6412a9d46cd47b17d5337e2a9dda221dd01cd`
+
+Run each prepared directory twice. Use 1200 for BillSum. Keep separate Cargo target directories for each revision. The older library lacks automatic expansion, so use the current corpus reader and ROUGE functions with the challenge-only expansion block omitted in a disposable baseline checkout.
+
+```sh
+export RS_AR_SUM_PER_DOC=1
+cargo run --locked --example evaluate -- --corpus target/easc
+cargo run --locked --example evaluate -- --corpus target/easc --chars 600
+```

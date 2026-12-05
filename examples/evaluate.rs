@@ -17,6 +17,8 @@ struct Counts {
     abstained_correctly: usize,
     answered: usize,
     complete: usize,
+    expanded: usize,
+    exact: usize,
     reviewed: usize,
 }
 
@@ -70,10 +72,21 @@ fn challenge(
             if e.source().as_bytes() != text.as_bytes() {
                 return Err("source changed".into());
             }
-            // Gold context is passed only after prediction. This checks the API, never prediction quality.
-            let excerpt = e.context(&ranges, usize::MAX)?;
-            if ranges.iter().any(|r| !excerpt.contains(r.text(text))) {
-                return Err("required passage lost".into());
+            // The production API sees only the source, query and budget.
+            // Score by original offsets so a duplicate elsewhere cannot count.
+            if let Some(window) = e.automatic_context(usize::MAX)? {
+                if !ranges.is_empty()
+                    && ranges
+                        .iter()
+                        .all(|s| window.span.start <= s.start && s.end <= window.span.end)
+                {
+                    c.expanded += 1;
+                    let included = spans
+                        .iter()
+                        .filter(|s| window.span.start <= s.start && s.end <= window.span.end)
+                        .count();
+                    c.exact += usize::from(included == ranges.len());
+                }
             }
             e.selected().first().map(|r| r.index)
         };
@@ -149,13 +162,20 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let first = args
         .next()
-        .ok_or("usage: evaluate [--pairs] FILE or evaluate --corpus DIR")?;
+        .ok_or("usage: evaluate [--pairs] FILE or evaluate --corpus DIR [--chars N]")?;
     if first == "--corpus" {
         let dir = args.next().ok_or("missing corpus directory")?;
+        let budget = match args.next().as_deref() {
+            None => Budget::Sentences(3),
+            Some("--chars") => {
+                Budget::Chars(args.next().ok_or("missing character budget")?.parse()?)
+            }
+            _ => return Err("expected --chars N".into()),
+        };
         if args.next().is_some() {
             return Err("unexpected argument".into());
         }
-        return corpus::run(std::path::Path::new(&dir));
+        return corpus::run(std::path::Path::new(&dir), budget);
     }
     let pairs = first == "--pairs";
     let path = if pairs {
@@ -205,6 +225,12 @@ fn main() -> Result<()> {
             "{lang} {name} correct={}/{} answered={} correct_abstentions={}/{} complete_top1={}/{}",
             c.correct, c.n, c.answered, c.abstained_correctly, c.negative, c.complete, c.reviewed
         );
+        if name != "lead" {
+            println!(
+                "{lang} {name} automatic_complete={}/{} exact_sentence_set={}/{}",
+                c.expanded, c.reviewed, c.exact, c.reviewed
+            );
+        }
     }
     let mut languages: BTreeMap<String, ([f64; 3], usize)> = BTreeMap::new();
     for ((lang, _), (values, refs)) in docs {

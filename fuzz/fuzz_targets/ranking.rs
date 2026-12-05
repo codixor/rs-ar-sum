@@ -25,6 +25,22 @@ fuzz_target!(|input: &[u8]| {
     };
     let budget = Budget::Chars(flags as usize);
     let evidence = s.evidence(text, query, budget).unwrap();
+    if let Some(window) = evidence.automatic_context(usize::MAX).unwrap() {
+        assert_eq!(window.span.get(text), Some(window.text));
+        assert!(
+            evidence
+                .selected()
+                .iter()
+                .all(|r| window.span.start <= r.span.start && r.span.end <= window.span.end)
+        );
+        assert!(
+            evidence
+                .automatic_context(window.text.chars().count() - 1)
+                .is_err()
+        );
+    } else {
+        assert!(evidence.selected().is_empty());
+    }
     assert_eq!(
         evidence.context(&[], usize::MAX).unwrap().as_bytes(),
         text.as_bytes()

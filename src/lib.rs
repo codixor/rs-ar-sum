@@ -22,6 +22,7 @@
 #![forbid(unsafe_code)]
 
 mod analyze;
+mod context;
 mod evidence;
 mod graph;
 mod lang;
@@ -32,6 +33,7 @@ mod split;
 mod stop;
 
 pub use analyze::terms;
+pub use context::{ContextLink, ContextReason, ContextWindow};
 pub use evidence::{ContextError, Evidence};
 pub use lang::{Lang, detect, detect_arabic_script, detect_latin};
 pub use normalize::{fold, normalize};

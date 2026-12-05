@@ -35,13 +35,9 @@ fn strip_suffix<'a>(w: &'a str, rules: &[(&str, usize)]) -> &'a str {
 /// ترین تر های ها, or ان/ات when at least 4 letters remain (so «انسان» stays whole).
 pub(crate) fn persian(w: &str) -> &str {
     let mut w = w;
-    for p in ["نمي", "مي"] {
-        if let Some(rest) = w.strip_prefix(p) {
-            if len(rest) >= 3 {
-                w = rest;
-                break;
-            }
-        }
+    // The analyzer records negative نمي before passing its verb here.
+    if let Some(rest) = w.strip_prefix("مي").filter(|s| len(s) >= 3) {
+        w = rest;
     }
     strip_suffix(
         w,

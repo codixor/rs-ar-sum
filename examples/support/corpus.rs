@@ -33,7 +33,7 @@ fn directories(root: &Path) -> Result<Vec<std::path::PathBuf>> {
     Ok(dirs)
 }
 
-pub(super) fn run(root: &Path) -> Result<()> {
+pub(super) fn run(root: &Path, budget: Budget) -> Result<()> {
     let dirs = directories(root)?;
     for name in ["lead", "centroid", "textrank"] {
         let mut sum = [0.0; 3];
@@ -42,7 +42,26 @@ pub(super) fn run(root: &Path) -> Result<()> {
         for dir in &dirs {
             let text = read(&dir.join("source.txt"))?;
             let spans = if name == "lead" {
-                sentences(&text).into_iter().take(3).collect::<Vec<_>>()
+                let mut remaining = match budget {
+                    Budget::Chars(n) => n,
+                    _ => usize::MAX,
+                };
+                let count = match budget {
+                    Budget::Sentences(n) => n,
+                    _ => usize::MAX,
+                };
+                sentences(&text)
+                    .into_iter()
+                    .filter(|span| {
+                        let len = span.text(&text).chars().count();
+                        if len > remaining {
+                            return false;
+                        }
+                        remaining -= len;
+                        true
+                    })
+                    .take(count)
+                    .collect::<Vec<_>>()
             } else {
                 let method = if name == "centroid" {
                     Method::Centroid
@@ -56,7 +75,7 @@ pub(super) fn run(root: &Path) -> Result<()> {
                     method,
                     ..Default::default()
                 }
-                .try_summarize(&text, None, Budget::Sentences(3))?
+                .try_summarize(&text, None, budget)?
                 .into_iter()
                 .map(|r| r.span)
                 .collect()
@@ -91,6 +110,13 @@ pub(super) fn run(root: &Path) -> Result<()> {
                 return Err("missing reference".into());
             }
             references += count;
+            if std::env::var_os("RS_AR_SUM_PER_DOC").is_some() {
+                println!(
+                    "doc={} method={name} RL={:.9}",
+                    dir.file_name().unwrap().to_string_lossy(),
+                    scores[2] / count as f64
+                );
+            }
             for (total, x) in sum.iter_mut().zip(scores) {
                 *total += x / count as f64;
             }

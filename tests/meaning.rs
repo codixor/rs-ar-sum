@@ -39,6 +39,31 @@ fn labeled_focus_and_required_context_are_separate_checks() {
                 line + 1
             );
             assert_eq!(e.source().as_bytes(), text.as_bytes());
+            let automatic = e.automatic_context(usize::MAX).unwrap();
+            if expected.is_none() {
+                assert!(automatic.is_none());
+                continue;
+            }
+            let window = automatic.unwrap();
+            let included: Vec<_> = spans
+                .iter()
+                .copied()
+                .filter(|s| window.span.start <= s.start && s.end <= window.span.end)
+                .collect();
+            assert_eq!(
+                included,
+                required,
+                "context on line {} {method:?}",
+                line + 1
+            );
+            for r in &required {
+                assert!(
+                    window.span.start <= r.start && r.end <= window.span.end,
+                    "missing context on line {}",
+                    line + 1
+                );
+            }
+            assert_eq!(window.span.text(text), window.text);
             let context = e.context(&required, usize::MAX).unwrap();
             for r in &required {
                 assert!(context.contains(r.text(text)));

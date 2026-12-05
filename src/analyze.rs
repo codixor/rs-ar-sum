@@ -15,6 +15,9 @@ pub(crate) struct Analysis {
     pub topics: BTreeSet<String>,
     pub anchors: BTreeSet<(&'static str, String)>,
     numbers: BTreeSet<String>,
+    // French post-verbal negation and clause-final Persian/Urdu particles
+    // often have no following content word. Require the cue at sentence level.
+    markers: BTreeSet<&'static str>,
 }
 
 impl Analysis {
@@ -22,6 +25,7 @@ impl Analysis {
         // For an explicitly qualified action, reject a different qualification
         // of that action (e.g. "must enter" versus "must not enter").
         !query.topics.is_disjoint(&self.topics)
+            && query.markers.is_subset(&self.markers)
             && query.numbers.is_subset(&self.numbers)
             && query.anchors.is_subset(&self.anchors)
             && query.anchors.iter().all(|(_, word)| {
@@ -73,6 +77,28 @@ fn qualifier(w: &str) -> bool {
             | "first"
             | "second"
             | "third"
+            | "zero"
+            | "one"
+            | "two"
+            | "three"
+            | "four"
+            | "five"
+            | "six"
+            | "seven"
+            | "eight"
+            | "nine"
+            | "ten"
+            | "صفر"
+            | "واحد"
+            | "اثنان"
+            | "ثلاثة"
+            | "اربعة"
+            | "خمسة"
+            | "ستة"
+            | "سبعة"
+            | "ثمانية"
+            | "تسعة"
+            | "عشرة"
             | "may"
             | "might"
             | "more"
@@ -83,6 +109,22 @@ fn qualifier(w: &str) -> bool {
             | "ربما"
             | "قد"
     )
+}
+
+fn marker(lang: Lang, w: &str) -> Option<&'static str> {
+    match (lang, w) {
+        (Lang::French, "pas" | "jamais" | "aucun" | "aucune" | "sans" | "ni")
+        | (Lang::Persian, "نه" | "نيست" | "هرگز" | "نمي" | "نبايد" | "بدون" | "نشد" | "ندارد")
+        | (Lang::Urdu, "نہ" | "نہيں" | "بغير") => Some("negative"),
+        (Lang::French, "sauf" | "excepté") | (Lang::Persian, "مگر") | (Lang::Urdu, "سوائے") => {
+            Some("exception")
+        }
+        (Lang::French, "si") | (Lang::Persian | Lang::Urdu, "اگر") => Some("condition"),
+        (Lang::French, "doit" | "doivent") | (Lang::Persian, "بايد") | (Lang::Urdu, "لازم") => {
+            Some("obligation")
+        }
+        _ => None,
+    }
 }
 
 // These labels are lexical cues. They cannot resolve grammatical scope or entailment.
@@ -131,6 +173,19 @@ impl Analyzer {
             } else {
                 &self.latin
             };
+            let mut w = w;
+            if *lang == Lang::Persian {
+                if let Some(verb) = w.strip_prefix("نمي").filter(|v| v.chars().count() >= 3) {
+                    result.markers.insert("negative");
+                    result.terms.push("نمي".into());
+                    w = verb;
+                }
+            }
+            if let Some(kind) = marker(*lang, w) {
+                result.markers.insert(kind);
+                result.terms.push(w.to_owned());
+                continue;
+            }
             if matches!(lang, Lang::Arabic | Lang::English) {
                 if let Some(kind) = cue(w) {
                     pending.insert(kind);

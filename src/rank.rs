@@ -62,6 +62,8 @@ impl Ranked {
 /// Components in document order, before length, deduplication and diversity selection.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SentenceScore {
+    /// Length and heading adjustment for generic ranking. One during focused retrieval.
+    pub structure: f32,
     pub span: Span,
     pub base: f32,
     pub query_similarity: Option<f32>,
@@ -174,6 +176,22 @@ struct Document {
     focused: bool,
 }
 
+// Prefer complete prose over headings, isolated labels and boilerplate.
+// Saturation avoids rewarding a run-on passage just for being long.
+fn prose_weight(raw: &str, terms: usize) -> f32 {
+    let length = 0.55 + 0.45 * (terms as f32 / 14.0).min(1.0);
+    let heading = raw.chars().any(char::is_uppercase)
+        && !raw
+            .chars()
+            .any(|c| c.is_lowercase() || crate::lang::is_arabic(c));
+    let boilerplate = raw.to_ascii_lowercase().contains("may be cited as");
+    if heading || boilerplate {
+        0.18 * length
+    } else {
+        length
+    }
+}
+
 impl Summarizer {
     pub fn validate(&self) -> Result<(), RankError> {
         fraction("query_weight", self.query_weight)?;
@@ -241,17 +259,25 @@ impl Summarizer {
                 .map(|v| graph::dot(&rows[i], v).clamp(0.0, 1.0) as f32);
             let base = base[i] as f32;
             let weight = if q.is_some() { self.query_weight } else { 0.0 };
+            let structure = if q.is_some() {
+                1.0
+            } else {
+                prose_weight(span.text(text), doc.terms.len())
+            };
             let lead = if doc.terms.is_empty() {
                 0.0
+            } else if q.is_none() {
+                (structure * self.lead_bonus * (12.0 / (1.0 + 0.65 * i as f32))).min(f32::MAX)
             } else {
                 (1.0 - weight) * self.lead_bonus / (1 + i) as f32
             };
             let relevance = if matches_focus {
-                (1.0 - weight) * base + weight * similarity.unwrap_or_default() + lead
+                (1.0 - weight) * base * structure + weight * similarity.unwrap_or_default() + lead
             } else {
                 0.0
             };
             scores.push(SentenceScore {
+                structure,
                 span,
                 base,
                 query_similarity: similarity,

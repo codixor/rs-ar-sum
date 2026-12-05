@@ -45,7 +45,14 @@ let s = Summarizer { method: Method::TextRank { damping: 0.85, iterations: 30 },
 
 ## Retain context
 
-Use the extract as navigation. When every qualification matters, keep the complete source.
+Use `evidence.automatic_context(max_chars)` to expand a ranked selection through nearby
+exceptions, conditions, corrections, attributions, definitions, uncertainty and references.
+The result gives the original byte span, continuous text and reasons for expansion. No
+selection returns `Ok(None)`. A window that would exceed the character limit returns
+`InsufficientBudget` with the required size. The selection budget and display budget are separate.
+
+This is a local language heuristic. It can include unrelated neighbors or miss distant
+qualifications. When every qualification matters, keep the complete source.
 An empty list of reviewed ranges requires the full input, including whitespace. A smaller
 budget returns an error. With supplied ranges, the excerpt covers those ranges, all selected
 sentences and everything between them. The caller decides which context is essential.
@@ -54,6 +61,9 @@ sentences and everything between them. The caller decides which context is essen
 use rs_ar_sum::{Budget, Summarizer, sentences};
 let text = "Visitors may enter. Except on Fridays.";
 let evidence = Summarizer::default().evidence(text, Some("visitors"), Budget::Sentences(1)).unwrap();
+let window = evidence.automatic_context(100).unwrap().unwrap();
+assert_eq!(window.text, text);
+assert_eq!(window.links.len(), 1);
 assert_eq!(evidence.source(), text);
 assert!(evidence.context(&[], 10).is_err());
 let required = [sentences(text)[1]];
@@ -70,23 +80,24 @@ assert_eq!(evidence.context(&required, 100).unwrap(), text);
 | `terms` | returns the content terms the ranker sees |
 | `detect` | detects the dominant script |
 | `Span::get`, `Ranked::get` | check UTF-8 boundaries and bounds. Use the same source revision |
-| `Summarizer::explain` | inspect base score, query similarity, position bonus, match status and relevance for every source span |
+| `Summarizer::explain` | inspect base score, structure multiplier, query similarity, position bonus, match status and relevance for every source span |
 | `try_score`, `try_summarize`, `validate` | return typed configuration or workload errors |
 
 ## How it works
 
-1. **Split.** Sentences end at `. ! ? … ؟ ۔ ۝` (`۔` is the Urdu full stop) and at line breaks. A period does not end a sentence:
+1. **Split.** Sentences end at `. ! ? … ؟ ۔ ۝` (`۔` is the Urdu full stop) and hard line breaks. Likely wrapped prose stays together with its original whitespace. A period does not end a sentence:
    - inside a number (`3.5`);
    - before a non-space character;
    - after an English or French abbreviation (`Dr.`, `Mme.`);
    - after a single capital initial (`J. Smith`).
    Digits immediately following ۝ stay with their verse.
-2. **Analyse.** Preserve surface forms alongside stems and selected Arabic and English qualifiers. Keep lexical و in وزارة. Match Arabic stopwords before lossy folding so علي survives. Link explicit cues to the following content term.
-3. **Score.** Use a centroid or matrix-free TextRank. With a query, blend lexical similarity and base relevance. Reduce the lead bonus as query weight rises. At weight one the lead bonus vanishes. Scores are relative ranking signals. Never display them as factual confidence.
+2. **Analyse.** Preserve surface forms alongside stems. Keep lexical و in وزارة. Match Arabic stopwords before lossy folding so علي survives. Link selected Arabic and English cues to the following content term. Check selected French, Persian and Urdu qualifiers at sentence level.
+3. **Score.** Use a centroid or matrix-free TextRank. Generic summaries favor informative opening prose and downweight isolated headings. With a query, blend lexical similarity and base relevance. Reduce the lead bonus as query weight rises. At weight one the lead bonus vanishes. Scores are relative ranking signals. Never display them as factual confidence.
 4. **Select.** Deduplicate exact trimmed spans, then apply cached MMR. Generic summaries prefer three or more content terms. Focused matches can be shorter.
 
 ## Behavior changes and limits
 
+- Recompute saved sentence indices when upgrading. Joining likely line wraps can change segmentation. Generic rankings also give more weight to early prose. Use `evidence.automatic_context` explicitly when displaying supporting context. Ordinary summaries keep their selection budget.
 - A supplied query with positive weight requires shared topical evidence, its numeric literals and explicit cue anchors. An empty or unmatched query can return no sentences. Pass `None` for a generic summary. Negation scope, dialects, units, pronouns and cross-sentence exceptions remain imperfect.
 - Zero budgets return nothing. Ratios must be in 0..=1. Character budgets count Unicode scalar values in the selected spans, excluding separators. Oversize candidates are skipped even for the first choice.
 - Use checked methods for untrusted text. The original convenience methods return empty results on errors. Query weight, MMR lambda and damping must be in 0..=1. Lead bonus must be finite and nonnegative. TextRank accepts 1–100 iterations.
@@ -101,7 +112,7 @@ cargo-audit and cargo-fuzz. Advisory refresh requires network access. The fuzz s
 defaults to 30 seconds per target. Set `FUZZ_SECONDS` for a longer bounded campaign.
 Run `cargo run --locked --example evaluate -- tests/coverage.tsv` for the bilingual fixtures.
 
-The design and the sources behind it are explained in [STUDY.md](STUDY.md).
+See the [language review and context tests](STUDY.md#13-language-review-and-automatic-context) and [Arabic and English reference results](STUDY.md#14-human-reference-comparison). French, Persian and Urdu have regression tests only. An explicit language helps with short or mixed text.
 
 ## Languages
 
@@ -114,7 +125,7 @@ The design and the sources behind it are explained in [STUDY.md](STUDY.md).
 | Urdu | supported: light stemmer (وں/یوں/یں/ات), `۔` ends a sentence |
 | Spanish, German, Turkish, Russian … | planned: Snowball stemmers already exist in `rust-stemmers` |
 
-Detection: Urdu needs at least two Urdu-only letters (ٹ ڈ ڑ ں ھ ہ ے). Persian wins when پ چ ژ گ ی ک outnumber
+Detection: ں, ے or ۓ selects Urdu, as do two weaker Urdu markers. Persian wins when پ چ ژ گ ی ک outnumber
 Arabic-only letters. English vs French is decided by stopwords and accented letters. Short texts can be
 ambiguous; set `Summarizer { lang: Some(Lang::Urdu), ..Default::default() }` to force a language.
 
