@@ -1,0 +1,29 @@
+[package]
+name = "rs-ar-sum-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+rs-ar-sum = { path = "..", version = "0.2" }
+
+[[bin]]
+name = "spans"
+path = "fuzz_targets/spans.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ranking"
+path = "fuzz_targets/ranking.rs"
+test = false
+doc = false
+bench = false

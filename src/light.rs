@@ -6,16 +6,9 @@ fn len(s: &str) -> usize {
     s.chars().count()
 }
 
-/// Light10-style prefix removal (Larkey, Ballesteros & Connell 2002): a leading و when at least 4
-/// letters remain (3 in Light10; 4 keeps roots that start with و, such as «واجب», whole), then one of وال بال كال فال لل ال when at least 2 letters remain. The Snowball
-/// Arabic stemmer does not remove the conjunction و, so «والصيام» and «الصيام» would otherwise differ.
+/// Strip article combinations in one pass. A bare initial waw may belong to the
+/// root (وزارة), so leave it intact. Ranking also retains a surface-word channel.
 pub(crate) fn arabic_prefixes(w: &str) -> &str {
-    let mut w = w;
-    if let Some(rest) = w.strip_prefix('و') {
-        if len(rest) >= 4 {
-            w = rest;
-        }
-    }
     for p in ["وال", "بال", "كال", "فال", "لل", "ال"] {
         if let Some(rest) = w.strip_prefix(p) {
             if len(rest) >= 2 {
@@ -42,13 +35,9 @@ fn strip_suffix<'a>(w: &'a str, rules: &[(&str, usize)]) -> &'a str {
 /// ترین تر های ها, or ان/ات when at least 4 letters remain (so «انسان» stays whole).
 pub(crate) fn persian(w: &str) -> &str {
     let mut w = w;
-    for p in ["نمي", "مي"] {
-        if let Some(rest) = w.strip_prefix(p) {
-            if len(rest) >= 3 {
-                w = rest;
-                break;
-            }
-        }
+    // The analyzer records negative نمي before passing its verb here.
+    if let Some(rest) = w.strip_prefix("مي").filter(|s| len(s) >= 3) {
+        w = rest;
     }
     strip_suffix(
         w,

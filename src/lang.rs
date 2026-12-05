@@ -75,13 +75,15 @@ pub fn detect(text: &str) -> Lang {
 
 /// Arabic, Persian or Urdu, from letters that only some of them use.
 /// Urdu: ٹ ڈ ڑ ں ھ ہ ے ۓ. Persian/Urdu: پ چ ژ گ and the Persian forms ی ک. Arabic: ة ى ي ك أ إ ؤ ئ.
-/// Urdu needs at least two Urdu-only letters; otherwise Persian wins when its letters outnumber the
+/// Noon ghunna or bari ye is strong Urdu evidence. Otherwise require two
+/// Urdu markers. Persian wins when its letters outnumber the
 /// Arabic-only ones.
 pub fn detect_arabic_script(text: &str) -> Lang {
     let (mut ur, mut fa, mut ar) = (0usize, 0usize, 0usize);
     for c in text.chars() {
         match c {
-            'ٹ' | 'ڈ' | 'ڑ' | 'ں' | 'ھ' | 'ہ' | 'ے' | 'ۓ' => ur += 1,
+            'ں' | 'ے' | 'ۓ' => return Lang::Urdu,
+            'ٹ' | 'ڈ' | 'ڑ' | 'ھ' | 'ہ' => ur += 1,
             'پ' | 'چ' | 'ژ' | 'گ' | 'ی' | 'ک' => fa += 1,
             'ة' | 'ى' | 'ي' | 'ك' | 'أ' | 'إ' | 'ؤ' | 'ئ' => ar += 1,
             _ => {}
