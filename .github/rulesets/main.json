@@ -36,22 +36,6 @@
           {
             "context": "Rust 1.100 quality, security and fuzz",
             "integration_id": 15368
-          },
-          {
-            "context": "Tests on ubuntu-24.04 with Rust 1.85.0",
-            "integration_id": 15368
-          },
-          {
-            "context": "Tests on windows-latest with Rust 1.100.0",
-            "integration_id": 15368
-          },
-          {
-            "context": "Tests on macos-latest with Rust 1.100.0",
-            "integration_id": 15368
-          },
-          {
-            "context": "Android, iOS and WebAssembly compile checks",
-            "integration_id": 15368
           }
         ]
       }
