@@ -1,0 +1,48 @@
+name: One-time Linux pre-push verification
+on:
+  push:
+    branches: [verify/rust-pr-template-20261206]
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      GATE_BASE: ae53d20ead05012b5aca852aef4c55931311a747
+      CARGO_BUILD_JOBS: 2
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: codixor/rs-toml
+          ref: ae53d20ead05012b5aca852aef4c55931311a747
+          persist-credentials: false
+      - name: Prepare the exact proposed tree locally
+        run: |
+          echo 'ZGlmZiAtLWdpdCBhLy5naXRodWIvcHVsbF9yZXF1ZXN0X3RlbXBsYXRlLm1kIGIvLmdpdGh1Yi9wdWxsX3JlcXVlc3RfdGVtcGxhdGUubWQKbmV3IGZpbGUgbW9kZSAxMDA2NDQKaW5kZXggMDAwMDAwMC4uYmViMTNmMQotLS0gL2Rldi9udWxsCisrKyBiLy5naXRodWIvcHVsbF9yZXF1ZXN0X3RlbXBsYXRlLm1kCkBAIC0wLDAgKzEsMTcgQEAKKzwhLS0KK0ZvcmsgdGhlIHJlcG9zaXRvcnksIG1ha2Ugb25lIGZvY3VzZWQgY2hhbmdlIG9uIGEgYnJhbmNoLCBhbmQgb3BlbiBhIFBSIGFnYWluc3QgbWFpbi4KK0ZvciBSdXN0IGNoYW5nZXMsIHRyeSB0aGVzZSBjaGVja3Mgd2l0aCBSdXN0IDEuMTAwIGFuZCB0aGUgZmVhdHVyZXMgeW91IGNoYW5nZWQuCisgIGNhcmdvIGZtdCAtLWFsbCAtLSAtLWNoZWNrCisgIGNhcmdvIGNsaXBweSAtLXdvcmtzcGFjZSAtLWFsbC10YXJnZXRzIC0tIC1EIHdhcm5pbmdzCisgIGNhcmdvIHRlc3QgLS13b3Jrc3BhY2UKK0FkZCBhIHJlZ3Jlc3Npb24gdGVzdCBmb3IgYSBidWcgZml4LiBSZW1vdmUgc2VjcmV0cyBmcm9tIGV4YW1wbGVzIGFuZCBsb2dzLgorRXh0ZXJuYWwgZm9yayBDSSB3YWl0cyBmb3IgdGhlIHJlcG9zaXRvcnkgb3duZXIgdG8gcmV2aWV3IHRoZSBkaWZmIGFuZCBhcHByb3ZlIHRoZSBydW4uCistLT4KKworIyMgV2hhdCBjaGFuZ2VkIGFuZCB3aHk/CisKKzwhLS0gTGluayBhbiBpc3N1ZSBvciBnaXZlIGEgbWluaW1hbCBleGFtcGxlLiBNZW50aW9uIGFueSBBUEkgb3IgZmVhdHVyZSBjaGFuZ2VzLiAtLT4KKworIyMgSG93IGRpZCB5b3UgdGVzdCBpdD8KKworPCEtLSBMaXN0IGNvbW1hbmRzLCBmZWF0dXJlcyBhbmQgcmVzdWx0cy4gRXhwbGFpbiBhbnkgc2tpcHBlZCBjaGVja3MuIC0tPgo=' | base64 -d | git apply --index
+          git diff --cached --check
+          test "$(git write-tree)" = '4a8c8dfb55b76b6d20a0abe42ed1a5c8e7dc5d4a'
+          git diff --cached --stat
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78
+        with:
+          version: 2026.11.7
+          install_args: github:nextest-rs/nextest github:obi1kenobi/cargo-semver-checks npm:ecc-agentshield
+      - uses: taiki-e/install-action@b5eb9569a29786d1a546d194cfecdb4cb75a3814
+        with:
+          tool: cargo-deny@0.22.1,cargo-audit@0.23.0,cargo-machete@0.10.1
+      - name: Scan tracked configuration
+        run: mise run ecc
+      - name: Run the repository gate
+        run: |
+          python3 -B scripts/test_verify_release.py
+          rustc -V
+          cargo nextest --version
+          cargo semver-checks --version
+          mise run gate | tee "$RUNNER_TEMP/gate.log"
+          grep -Fx 'GATE PASS' "$RUNNER_TEMP/gate.log"
+          test "$(git write-tree)" = '4a8c8dfb55b76b6d20a0abe42ed1a5c8e7dc5d4a'
+          git diff --exit-code
+
+
+
